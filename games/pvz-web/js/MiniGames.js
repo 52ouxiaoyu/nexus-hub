@@ -1,5 +1,5 @@
 /*!
- * MiniGames.js — pvz-web 后院游乐场（v4.0.134）
+ * MiniGames.js — pvz-web 后院游乐场（v4.0.165 · 全玩法无尽关卡）
  * 10 个独立玩法，全部运行在同一个 900×600 canvas 上：
  *   玉米方块(俄罗斯方块) / 僵尸地鼠(打地鼠) / 花园2048 / 泡泡牧场(三消养成)
  *   豌豆弹球(打砖块) / 机械龙攻城(Boss 战) / 寒冰推箱(推箱子) / 泡泡对轰(双人)
@@ -642,8 +642,16 @@
 
     /* ================= 基类 ================= */
     class Base {
-        constructor() { this.over = false; this.win = false; this.overT = 0; this.t = 0; this.score = 0; }
-        reset() { this.over = false; this.win = false; this.overT = 0; this.t = 0; this.score = 0; this.setup(); }
+        constructor() {
+            this.over = false; this.win = false; this.overT = 0; this.t = 0; this.score = 0;
+            this.endless = true;      // v4.0.165：默认无尽；例外玩法自己在 setup() 里关掉
+            this._endlessTimer = 0;   // 通关横幅短暂停留后自动进下一关
+        }
+        reset() {
+            if (this._endlessTimer) { clearTimeout(this._endlessTimer); this._endlessTimer = 0; }
+            this.over = false; this.win = false; this.overT = 0; this.t = 0; this.score = 0;
+            this.setup();
+        }
         setup() {}
         update(dt) { }
         draw() { }
@@ -651,10 +659,24 @@
         onDown(x, y) { }
         onMove(x, y) { }
         onUp() { }
+        // v4.0.165：胜利横幅只停 0.9 秒，随后自动进下一关；失败不自动续关。
+        // 例外玩法（僵尸地鼠 / 花园连连看）把 endless 设为 false，胜负画面照旧。
         end(win) {
             if (this.over) return;
             this.over = true; this.win = !!win; this.overT = 0;
             if (win) SFX.win(); else SFX.fail();   // v4.0.156：通关/失败音（各玩法不必各写一遍）
+            if (win && this.endless && typeof this.endlessNext === 'function' && !this._endlessTimer) {
+                this._endlessTimer = setTimeout(() => {
+                    this._endlessTimer = 0;
+                    if (typeof this.endlessNext === 'function') this.endlessNext();
+                }, 900);
+            }
+        }
+        // 清掉横幅并进下一关；按 N / 死局重开也走这里，避免手动与自动两套逻辑。
+        endlessAdvance(fn) {
+            if (this._endlessTimer) { clearTimeout(this._endlessTimer); this._endlessTimer = 0; }
+            this.over = false; this.win = false; this.overT = 0;
+            if (fn) fn.call(this);
         }
         overlay(title, sub, color) {
             ctx.fillStyle = 'rgba(6,14,5,0.74)'; ctx.fillRect(0, 0, W, H);
@@ -891,6 +913,7 @@
      * ============================================================== */
     class Whack extends Base {
         setup() {
+            this.endless = false;   // v4.0.165：用户指定的例外，60 秒一局照旧
             this.holes = [];
             const cx = [300, 450, 600], cy = [215, 335, 455];
             for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
@@ -1031,6 +1054,7 @@
     const G2048_MAX = 8;
     class Garden2048 extends Base {
         setup() {
+            this.level = this.level || 1;   // v4.0.165：塞满不再判负，自动开下一局
             this.N = 4; this.CELL = 104; this.GAP = 12;
             this.bx = 96; this.by = 118;
             this.g = Array.from({ length: 4 }, () => new Array(4).fill(0));
@@ -1099,7 +1123,13 @@
                 if (c < 3 && this.g[r][c] === this.g[r][c + 1]) { can = true; break; }
                 if (r < 3 && this.g[r][c] === this.g[r + 1][c]) { can = true; break; }
             }
-            if (!can) this.end(false);
+            if (!can) {
+                // v4.0.165：无尽模式 —— 塞满即重开下一局，分数累计保留
+                this.best = Math.max(this.best || 0, Math.floor(this.score));
+                this.level++;
+                this.endlessAdvance(() => this.setup());
+                this.winBanner = 2.2;
+            }
         }
         update(dt) {
             for (const k in this.pop) { this.pop[k] -= dt; if (this.pop[k] <= 0) delete this.pop[k]; }
@@ -1135,6 +1165,7 @@
             }
             const hx = 600;
             txt('花园 2048', hx, 132, 30, '#ffe9a8', 'left', 900);
+            txt('无尽 · 第 ' + this.level + ' 局', hx + 4, 160, 14, '#b7f06a', 'left', 700);
             txt('GARDEN 2048', hx, 162, 12, 'rgba(255,255,255,0.5)', 'left', 700);
             panel(hx - 10, 186, 250, 96, 0.5);
             txt('分数', hx, 210, 14, 'rgba(255,255,255,0.65)');
@@ -1154,9 +1185,9 @@
                 if (col < 3) txt('›', gx2 + 40, gy2 + 13, 12, 'rgba(255,255,255,0.28)', 'center');
             }
             txt('方向键 / WASD 滑动', hx, 448, 14, '#dff0c4');
-            txt('合出「毁灭菇」即通关', hx, 474, 14, '#dff0c4');
+            txt('合出「毁灭菇」继续冲分', hx, 474, 14, '#dff0c4');
             txt('同种相邻会融合升级', hx, 500, 13, 'rgba(255,255,255,0.55)');
-            txt('通关后可以继续冲分', hx, 522, 12.5, 'rgba(255,255,255,0.42)');
+            txt('塞满自动开下一局 · 分数累计', hx, 522, 12.5, 'rgba(255,255,255,0.42)');
             // 通关横幅（不锁操作，只提示一次）
             if (this.winBanner > 0) {
                 const a = Math.min(1, this.winBanner / 0.6);
@@ -1773,6 +1804,7 @@
 
     class BubbleFarm extends Base {
         setup() {
+            this.level = this.level || 1;   // v4.0.165：无尽轮次
             // 画布只有 600 高：场地 104~404、炮台 424、花盆 474~594。
             // 第一版按 700 排的，花盆整个被画布底边切掉了 —— 这种裁切断言查不出来。
             this.lane = new BubLane({
@@ -1825,6 +1857,19 @@
         checkWin() {
             const full = this.pots.filter(q => q.lv >= FARM_LV.length).length;
             if (full >= FARM_WIN && !this.over) this.end(true);
+        }
+
+        // v4.0.165：丰收横幅过后自动重播（无尽），杂草一轮比一轮压得勤
+        endlessNext() {
+            this.endlessAdvance(() => {
+                this.level++;
+                for (const p of this.pots) { p.lv = 0; p.seed = 0; p.cd = 0; p.flash = 0; p.fx = 0; }
+                this.pushT = Math.max(3.2, 6.8 - (this.level - 1) * 0.35);
+                this.floats = [];
+                this.shots = [];
+                this.banner = '无尽第 ' + this.level + ' 轮 · 重新播种！';
+                this.bannerT = 2.2;
+            });
         }
 
         /* ---------- 作物反击 ---------- */
@@ -2108,7 +2153,7 @@
             const full = this.pots.filter(p => p.lv >= FARM_LV.length).length;
             // 0~52 是 DOM 顶栏（回大厅 / 关卡名 / 声音），HUD 一律从 68 起
             txt('泡泡牧场', 20, 68, 17, '#e8ffb8', 'left', 900);
-            txt('满级 ' + full + ' / ' + FARM_WIN, 148, 68, 13, full >= FARM_WIN ? '#ffe066' : 'rgba(230,245,200,0.72)', 'left', 800);
+            txt('无尽 ' + this.level + ' 轮 · 满级 ' + full + ' / ' + FARM_WIN, 148, 68, 12.5, full >= FARM_WIN ? '#ffe066' : 'rgba(230,245,200,0.72)', 'left', 800);
             txt('剩 ' + l.count() + ' 颗 · 分数 ' + l.score, 450, 68, 12.5, 'rgba(230,245,200,0.6)', 'center', 700);
             txt('消掉同色植物掉进花盆 · 喂满 3 颗升 1 级', 450, 88, 11.5, 'rgba(230,245,200,0.46)', 'center', 600);
             txt(Math.round(this.t) + 's', 880, 68, 12, 'rgba(230,245,200,0.5)', 'right', 700);
@@ -2144,27 +2189,47 @@
      * ============================================================== */
     class Breakout extends Base {
         setup() {
+            this.level = this.level || 1;   // v4.0.165：无尽关卡
             this.px = 450; this.pw = 118; this.ph = 16; this.py = 546;
-            this.baseSpeed = 415;
+            this.baseSpeed = Math.min(620, 415 + (this.level - 1) * 18);
             this.balls = [];
             this.lives = 3; this.slow = 0; this.triPending = false;
             this.spawnBall(450, this.py - 26, 250, -330, true);
+            this.buildBricks();
+            this.drops = [];
+            this.msg = ''; this.msgT = 0;
+            this.acc = 0;
+        }
+        buildBricks() {
             this.bricks = [];
+            const rows = Math.min(7, 5 + Math.floor((this.level - 1) / 2));
             const cols = 8, bw = 84, bh = 26, gx = 4, gy = 6, x0 = 112, y0 = 118;
             // v4.0.139：坚果砖原来是整排 8 块铺满 700px，球被关在下面来回弹（就是卡顿感的主要来源）。
             // 改成散落的 3 块障碍，左右留出行车道，球能上去打上面的砖。
             const NUT_AT = '1,4,6';
-            for (let r = 0; r < 5; r++) for (let c = 0; c < cols; c++) {
-                const nut = r === 4 && NUT_AT.split(',').indexOf(String(c)) >= 0;
-                const type = nut ? 'nut' : (r <= 1 ? 'bucket' : 'grave');
+            const bucketHp = Math.min(5, 3 + Math.floor((this.level - 1) / 2));
+            for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+                const nut = r === rows - 1 && NUT_AT.split(',').indexOf(String(c)) >= 0;
+                const type = nut ? 'nut' : (r <= 1 || (this.level >= 4 && r === 2) ? 'bucket' : 'grave');
                 this.bricks.push({
                     x: x0 + c * (bw + gx), y: y0 + r * (bh + gy), w: bw, h: bh,
-                    type, hp: type === 'bucket' ? 3 : type === 'grave' ? 1 : Infinity
+                    type, hp: type === 'bucket' ? bucketHp : type === 'grave' ? 1 : Infinity
                 });
             }
-            this.drops = [];
-            this.msg = ''; this.msgT = 0;
-            this.acc = 0;
+        }
+        // v4.0.165：清完砖墙不结算，直接铺下一关更硬的墙，球重新吸附待发
+        endlessNext() {
+            this.endlessAdvance(() => {
+                this.level++;
+                this.lives = Math.min(5, this.lives + 1);
+                this.baseSpeed = Math.min(620, 415 + (this.level - 1) * 18);
+                this.balls = [];
+                this.spawnBall(450, this.py - 26, 250, -330, true);
+                this.slow = 0; this.triPending = false; this.drops = []; this.acc = 0;
+                this.buildBricks();
+                this.msg = '无尽第 ' + this.level + ' 关 · 砖墙加固 · 补 1 条命';
+                this.msgT = 1.8;
+            });
         }
         get ball() { return this.balls[0] || null; }      // 兼容旧脚本里 active.ball.stuck
         spawnBall(x, y, vx, vy, stuck) {
@@ -2325,7 +2390,7 @@
             const g = ctx.createLinearGradient(0, 0, 0, H);
             g.addColorStop(0, '#10233a'); g.addColorStop(1, '#1d3f2a');
             ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-            txt('豌豆弹球', 450, 62, 24, '#ffe9a8', 'center', 900);
+            txt('豌豆弹球 · 无尽第 ' + this.level + ' 关', 450, 62, 24, '#ffe9a8', 'center', 900);
             for (const k of this.bricks) {
                 if (k.hp <= 0 && k.type !== 'nut') continue;
                 if (k.type === 'nut') {
@@ -2382,6 +2447,11 @@
      * ============================================================== */
     class DragonRaid extends Base {
         setup() {
+            this.level = this.level || 1;   // v4.0.165：无尽龙
+            this.buildLane();
+            this.buildBoss();
+        }
+        buildLane() {
             // v4.0.153（用户：A 跟经典泡泡龙看着差不多）——两套画面语言，机制一点不动。
             // 炮台位置试过偏左到 250，但实测偏得越远越难（250→1/6、300→4/6、350→3/6、450→5/6 通关），
             // 那就守住 450：难度曲线必须和改动前一模一样，区分全靠配色 / 材质 / 场景。
@@ -2393,10 +2463,13 @@
             this.lane.noClear = true;      // 清空场地不算赢，只有把龙打死才算
             this.lane.onLand = (l, res) => this.onPop(res);
             this.lane.onDead = () => this.end(false);
-
-            this.hpMax = 700; this.hp = this.hpMax;   // v4.0.159：640→700
+        }
+        buildBoss() {
+            // v4.0.165：第 1 龙仍是 700 血；之后每龙 +22% 血、喷吐略快
+            this.hpMax = Math.round(700 * Math.pow(1.22, this.level - 1));
+            this.hp = this.hpMax;
             this.phase = 1;
-            this.sprayT = 6.0; this.warn = 0;
+            this.sprayT = Math.max(3.2, 6.0 - (this.level - 1) * 0.28); this.warn = 0;
             this.flash = 0; this.shake = 0;
             this.spikes = []; this.fx = [];
             this.banner = ''; this.bannerT = 0;
@@ -2414,6 +2487,16 @@
             this.iceIdle = 0;                    // 寒冰球连续几回合没被消
             this.gloom = false;                  // 忧郁菇是否已把血上限顶到 1000
             this.poisonFx = 0;
+        }
+        // v4.0.165：击落不是终局，下一只机械龙更硬更快
+        endlessNext() {
+            this.endlessAdvance(() => {
+                this.level++;
+                this.buildLane();
+                this.buildBoss();
+                this.banner = '机械龙 Lv' + this.level + ' 卷土重来！';
+                this.bannerT = 2.2;
+            });
         }
 
         /* ---------- 伤害入口 ---------- */
@@ -2925,6 +3008,7 @@
             ctx.fillRect(x0 + (x1 - x0) * 0.70, y, 2, h);
 
             txt('机械龙 · 第 ' + this.phase + ' 阶段', x0, 38, 12.5, 'rgba(255,214,180,0.92)', 'left', 800);
+            txt('无尽第 ' + this.level + ' 龙', 880, 84, 12, 'rgba(255,214,180,0.68)', 'right', 700);
             txt(Math.ceil(this.hp) + ' / ' + this.hpMax, 455, y + h / 2, 11.5, 'rgba(255,255,255,0.9)', 'center', 800);
             txt('剩 ' + l.count() + ' 颗泡泡', 20, 62, 13, 'rgba(220,235,255,0.62)', 'left', 700);
             txt('回合 ' + this.turn, 20, 84, 12, 'rgba(220,235,255,0.42)', 'left', 700);
@@ -3008,14 +3092,35 @@
         ['##########', '#        #', '# $  . . #', '#  ##    #', '#  $  $  #', '#   @    #', '##########'],
         ['###########', '#         #', '#  $ . .  #', '#  # # #  #', '#  $ . $  #', '#    @    #', '###########']
     ];
+    // v4.0.165：手工 6 关之后按关卡号生成可解的「直推」地图。
+    // 箱子在第 2 行，目标在第 4 行同列，每列之间留一条空列绕行；
+    // 这样任何箱子都能从上方连推两格下水，不会造出死局。
+    function genSokoban(level) {
+        const n = Math.min(5, 2 + Math.floor((level - 7) / 2));
+        const w = 2 * n + 3, h = 6;
+        const raw = [];
+        for (let r = 0; r < h; r++) {
+            let row = '';
+            for (let c = 0; c < w; c++) row += (r === 0 || r === h - 1 || c === 0 || c === w - 1) ? '#' : ' ';
+            raw.push(row);
+        }
+        const put = (r, c, ch) => { raw[r] = raw[r].slice(0, c) + ch + raw[r].slice(c + 1); };
+        put(1, 1, '@');
+        for (let i = 0; i < n; i++) {
+            const c = 1 + i * 2;
+            put(2, c, '$'); put(4, c, '.');
+        }
+        return raw;
+    }
     class Sokoban extends Base {
         setup() {
-            this.idx = 0;
-            this.load(0);
+            this.level = 1;
+            this.load(0);   // load 保持 0-based，老验收脚本不用改
         }
         load(i) {
             this.idx = i;
-            const raw = LEVELS[i];
+            this.level = i + 1;
+            const raw = i < LEVELS.length ? LEVELS[i] : genSokoban(this.level);
             this.h = raw.length; this.w = Math.max.apply(null, raw.map(r => r.length));
             this.wall = []; this.target = []; this.box = [];
             this.px = 0; this.py = 0; this.steps = 0;
@@ -3073,6 +3178,10 @@
                 this.end(true);                     // 走 end() 才有通关音
             }
         }
+        // v4.0.165：过关不停在第 6 关，横幅过后自动进下一关（手工关用完就生成）
+        endlessNext() {
+            this.endlessAdvance(() => this.load(this.level));
+        }
         onKey(down, k) {
             if (!down) return;
             if (this.over) return;
@@ -3110,8 +3219,8 @@
             // v4.0.139：寒冰推箱的主角是寒冰射手（原来错用了普通豌豆射手）
             sprH('snowpea', ox + this.px * t + t * 0.1, oy + this.py * t + t * 0.08, t * 0.84);
             // HUD
-            txt('寒冰推箱', 60, 62, 24, '#ffe9a8', 'left', 900);
-            txt('第 ' + (this.idx + 1) + ' / ' + LEVELS.length + ' 关', 60, 90, 14, 'rgba(255,255,255,0.6)');
+            txt('寒冰推箱 · 无尽', 60, 62, 24, '#ffe9a8', 'left', 900);
+            txt('无尽 · 第 ' + this.level + ' 关' + (this.level <= LEVELS.length ? '（手工）' : '（生成）'), 60, 90, 14, 'rgba(255,255,255,0.6)');
             txt('步数 ' + this.steps, 60, 114, 14, 'rgba(255,255,255,0.6)');
             txt('分数 ' + this.score, 60, 138, 14, 'rgba(255,255,255,0.6)');
             txt('方向键 / WASD 控制寒冰射手推冰块', 60, 512, 13, 'rgba(255,255,255,0.55)');
@@ -3119,8 +3228,8 @@
             txt('R 重来本关 · ESC 回大厅', 60, 560, 13, 'rgba(255,255,255,0.4)');
             if (this.over && this.win) {
                 ctx.fillStyle = 'rgba(6,14,5,0.7)'; ctx.fillRect(0, 0, W, H);
-                txt('过关！用了 ' + this.steps + ' 步', W / 2, H / 2 - 30, 40, '#b7f06a', 'center', 900);
-                txt(this.idx + 1 < LEVELS.length ? '按 N 或点击进入下一关' : '全部关卡完成！点击从第 1 关重来', W / 2, H / 2 + 26, 20, '#e8f5cf', 'center', 600);
+                txt('第 ' + this.level + ' 关完成！用了 ' + this.steps + ' 步', W / 2, H / 2 - 30, 36, '#b7f06a', 'center', 900);
+                txt('按 N 跳过等待 · 即将进入第 ' + (this.level + 1) + ' 关', W / 2, H / 2 + 26, 20, '#e8f5cf', 'center', 600);
             }
         }
     }
@@ -3131,20 +3240,10 @@
      * ============================================================== */
     class BubbleDuel extends Base {
         setup() {
-            const mk = (left, sx) => {
-                const l = new BubLane({
-                    R: 21, COLS: 9, LEFT: left, TOP: 120, rows: 10,
-                    sx: sx, sy: 556, deadline: 480, nColors: 4,
-                    fillRows: 4, gapEvery: 3, ceilRows: 2, missPush: true, missLimit: 9
-                });
-                l.owner = left < 450 ? 'A' : 'B';
-                l.onLand = (ln, res) => this.onPop(ln, res);
-                l.onDead = (ln) => this.end(ln.owner === 'B');
-                l.onClear = (ln) => this.end(ln.owner === 'A');
-                return l;
-            };
-            this.la = mk(22, 211);
-            this.lb = mk(500, 689);
+            this.level = this.level || 1;   // v4.0.165：无尽回合
+            this.wins = this.wins || { A: 0, B: 0 };
+            this.la = this.makeLane(22, 211, 'A');
+            this.lb = this.makeLane(500, 689, 'B');
             this.lb.sfxK = 0.3;                 // v4.0.156：AI 那侧也有声，但只当背景，别跟玩家抢耳朵
             this.lb.showAim = false;
             this.aiOn = true;
@@ -3152,6 +3251,31 @@
             this.pending = [];
             this.flashA = 0; this.flashB = 0;
             this.msg = ''; this.msgT = 0;
+        }
+        makeLane(left, sx, owner) {
+            const l = new BubLane({
+                R: 21, COLS: 9, LEFT: left, TOP: 120, rows: 10,
+                sx: sx, sy: 556, deadline: 480, nColors: 4,
+                fillRows: 4, gapEvery: 3, ceilRows: 2, missPush: true, missLimit: 9
+            });
+            l.owner = owner;
+            l.onLand = (ln, res) => this.onPop(ln, res);
+            // v4.0.165：双方输了也要自动进下一回合，胜负只记比分，不终止对轰
+            l.onDead = (ln) => { this._duelWinner = ln.owner === 'B' ? 'A' : 'B'; this.end(true); };
+            l.onClear = (ln) => { this._duelWinner = ln.owner === 'A' ? 'A' : 'B'; this.end(true); };
+            return l;
+        }
+        // v4.0.165：一回合结束记分后自动开下一回合，分数累计不清零
+        endlessNext() {
+            const sa = this.la.score, sb = this.lb.score;
+            this.wins[this._duelWinner || (this.win ? 'A' : 'B')]++;
+            this.level++;
+            this.endlessAdvance(() => {
+                this.setup();
+                this.la.score = sa; this.lb.score = sb;
+            });
+            this.msg = '无尽第 ' + this.level + ' 回合 · 继续对轰';
+            this.msgT = 1.6;
         }
 
         onPop(ln, res) {
@@ -3284,7 +3408,8 @@
 
             this.drawHud();
             if (this.over) {
-                if (this.win) this.overlay('对手被埋了！', '分数 ' + this.la.score, '#b7f06a');
+                const winner = this._duelWinner || (this.win ? 'A' : 'B');
+                if (winner === 'A') this.overlay('对手被埋了！', '分数 ' + this.la.score, '#b7f06a');
                 else this.overlay('你被泡泡埋了', '分数 ' + this.la.score + ' · 对手 ' + this.lb.score, '#ff8f6b');
             }
         }
@@ -3322,6 +3447,7 @@
         }
 
         drawHud() {
+            txt('无尽第 ' + this.level + ' 回合 · ' + this.wins.A + ' : ' + this.wins.B, 450, 54, 14, '#ffe9a8', 'center', 800);
             txt('你  ' + this.la.score, 26, 54, 15, '#b7f06a', 'left', 800);
             txt('剩 ' + this.la.count() + ' 颗', 26, 72, 12, 'rgba(255,255,255,0.4)', 'left', 600);
             txt(this.lb.score + '  ' + (this.aiOn ? '电脑' : '对手'), 874, 54, 15, '#ff9d80', 'right', 800);
@@ -3371,6 +3497,7 @@
     const MEM_PAIRS = ['peashooter', 'sunflower', 'wallnut', 'snowpea', 'cherry', 'tallnut', 'melon', 'torchwood'];
     class Memory extends Base {
         setup() {
+            this.endless = false;   // v4.0.165：用户指定的例外，8 对配完就结算
             const pool = MEM_PAIRS.slice(0, 8).concat(MEM_PAIRS.slice(0, 8));
             for (let i = pool.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
             this.cards = pool.map(k => ({ k, up: false, done: false }));
@@ -3449,7 +3576,7 @@
      * ============================================================== */
     class BubbleTower extends Base {
         setup() {
-            this.maxFloor = 8;
+            this.maxFloor = 8;   // v4.0.165：只当 HUD 进度点数量，不再是通关上限
             this.total = 0;
             this.bestCombo = 0;
             this.trans = 0;
@@ -3520,7 +3647,7 @@
             if (this.trans > 0) return;
             this.total += this.lane.score;
             this.trans = 1.6;
-            this.pendingFloor = this.floor >= this.maxFloor ? 0 : this.floor + 1;
+            this.pendingFloor = this.floor + 1;   // v4.0.165：无尽爬塔，永不回 0
         }
 
         update(dt) {
@@ -3604,10 +3731,8 @@
                 ctx.globalAlpha = a2;
                 ctx.fillStyle = 'rgba(16,10,26,0.86)';
                 ctx.fillRect(0, 240, W, 110);
-                txt(this.pendingFloor === 0 ? '全部 8 层通关！' : '第 ' + this.floor + ' 层 · 通关',
-                    W / 2, 282, 34, '#ffe066', 'center', 900);
-                txt(this.pendingFloor === 0 ? '总分 ' + (this.total + l.score) :
-                    '本层 +' + l.score + ' · 准备进入第 ' + this.pendingFloor + ' 层',
+                txt('第 ' + this.floor + ' 层 · 通关', W / 2, 282, 34, '#ffe066', 'center', 900);
+                txt('本层 +' + l.score + ' · 即将进入无尽第 ' + this.pendingFloor + ' 层',
                     W / 2, 320, 17, '#e8f5cf', 'center', 700);
                 ctx.restore();
             }
@@ -3620,11 +3745,12 @@
 
         drawHud() {
             const l = this.lane;
-            txt('第 ' + this.floor + ' / ' + this.maxFloor + ' 层', 20, 60, 17, '#ffe9a8', 'left', 900);
-            // 层进度点
+            txt('无尽 · 第 ' + this.floor + ' 层', 20, 60, 17, '#ffe9a8', 'left', 900);
+            // 层进度点：每 8 层一轮显示，不随楼层数无限增长
+            const lit = ((this.floor - 1) % this.maxFloor) + 1;
             for (let i = 0; i < this.maxFloor; i++) {
                 const x = 20 + i * 15;
-                ctx.fillStyle = i < this.floor ? '#ffd166' : 'rgba(255,255,255,0.14)';
+                ctx.fillStyle = i < lit ? '#ffd166' : 'rgba(255,255,255,0.14)';
                 ctx.beginPath(); ctx.arc(x + 4, 80, 4.5, 0, Math.PI * 2); ctx.fill();
             }
             txt('分数 ' + (this.total + l.score), 450, 60, 15, 'rgba(255,255,255,0.72)', 'center', 800);
@@ -3907,8 +4033,7 @@
         if (active.over) {
             if (active.overT > 0.45 && (k === 'r' || k === 'space' || k === 'enter')) { active.reset(); return; }
             if (activeMeta && activeMeta.id === 'sokoban' && active.win && k === 'n') {
-                const next = (active.idx + 1) % LEVELS.length;
-                active.over = false; active.win = false; active.load(next); return;
+                active.endlessNext(); return;   // v4.0.165：无尽下一关，不再取模回第 1 关
             }
         }
         if (active.onKey) active.onKey(true, k, e);
@@ -3967,6 +4092,7 @@
         ensureDom();
         const meta = ALL_GAMES.filter(g => g.id === id)[0];
         if (!meta) return;
+        if (active && active._endlessTimer) { clearTimeout(active._endlessTimer); active._endlessTimer = 0; }
         SFX.unlock();
         screen.style.display = 'block';
         lobbyEl.style.display = 'none';
@@ -3983,11 +4109,13 @@
     }
 
     function backToLobby() {
+        if (active && active._endlessTimer) { clearTimeout(active._endlessTimer); active._endlessTimer = 0; }
         active = null; activeMeta = null;
         showLobby(lobbyKind);          // 从工坊进来的回工坊，从游乐场进来的回游乐场
     }
 
     function quit() {
+        if (active && active._endlessTimer) { clearTimeout(active._endlessTimer); active._endlessTimer = 0; }
         active = null; activeMeta = null;
         stopLoop();
         if (screen) screen.style.display = 'none';
