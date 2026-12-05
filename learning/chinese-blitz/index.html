@@ -407,7 +407,7 @@
         <h1>高考语文“死磕通关”数字化作战系统</h1>
         <p id="header-student-info">备考者 · 某省重点中学 2026级高一 · 82 分 ➔ 目标 130+</p>
       </div>
-      <span class="cb-ver">v2.8.0</span>
+      <span class="cb-ver">v2.9.0</span>
     </div>
 
     <div class="header-pills">
@@ -446,9 +446,14 @@
         <div class="nav-group-label" style="margin-top:12px;">练</div>
         <button class="nav-btn nav-record" data-tab="tab-import" data-group="train" onclick="switchTab('tab-import', this)">
           <span>📥 录入试卷</span>
-          <span class="nav-badge">2 份卷</span>
+          <span class="nav-badge" id="nav-badge-exams">-- 份卷</span>
         </button>
         <div class="nav-sub">真题卷 → 拆题 → 分析</div>
+        <button class="nav-btn" data-tab="tab-exams-manage" data-group="manage" onclick="switchTab('tab-exams-manage', this)">
+          <span>🗂️ 试卷管理</span>
+          <span class="nav-badge" id="nav-badge-manage">查看全部</span>
+        </button>
+        <div class="nav-sub">查看 · 改名 · 删除</div>
         <button class="nav-btn" data-tab="tab-blitz" data-group="train" onclick="switchTab('tab-blitz', this)">
           <span>🎯 训练舱</span>
           <span class="nav-badge" id="nav-badge-questions">-- 题</span>
@@ -576,6 +581,7 @@
           <div style="display:flex;gap:8px;align-items:center;">
             <label style="font-size:12.5px;font-weight:600;">切换查看考试：</label>
             <select id="exam-selector" style="width:280px;" onchange="onSelectExamChange()"></select>
+            <button class="btn btn-sm btn-outline" onclick="switchTab('tab-exams-manage')">🗂️ 管理试卷</button>
           </div>
         </div>
 
@@ -817,6 +823,38 @@
         <div id="cb-imp-app"></div>
         <div class="cb-imp-toast" id="cb-imp-toast"></div>
       </section>
+
+      <!-- =================================================================
+           v2.9 试卷管理：所有已入库试卷的集中查看 / 改名 / 删除
+           ================================================================= -->
+      <section id="tab-exams-manage" class="workspace-pane">
+        <div class="section-header">
+          <div>
+            <h2>🗂️ 试卷管理</h2>
+            <p>这里能看到本机保存的<strong>全部试卷记录</strong>。改名、改日期、删除都可在这里做；删除一份卷会同时清掉它的模块分数和失分卡，题库母题保留。</p>
+          </div>
+          <button class="btn btn-sm btn-primary" onclick="switchTab('tab-import')">📥 录入新试卷</button>
+        </div>
+        <div id="exam-manager-summary" style="margin-bottom:16px;"></div>
+        <div class="card" id="exam-manager-list" style="margin-bottom:16px;"></div>
+        <div class="card" id="exam-manager-orphan"></div>
+      </section>
+
+      <div id="exam-edit-modal" style="display:none;position:fixed;inset:0;background:rgba(20,16,10,.5);z-index:3000;align-items:center;justify-content:center;">
+        <div class="card" style="width:min(480px,92vw);padding:22px;box-shadow:0 12px 40px rgba(0,0,0,.3);">
+          <h3 style="margin:0 0 14px;">✏️ 修改试卷信息</h3>
+          <div style="display:grid;gap:10px;">
+            <label class="form-label">试卷名称<input id="exam-edit-name" class="form-input" style="width:100%;margin-top:4px;" /></label>
+            <label class="form-label">考试日期<input id="exam-edit-date" type="date" class="form-input" style="width:100%;margin-top:4px;" /></label>
+            <label class="form-label">试卷类型<input id="exam-edit-type" class="form-input" style="width:100%;margin-top:4px;" /></label>
+            <label class="form-label">备注<input id="exam-edit-notes" class="form-input" style="width:100%;margin-top:4px;" /></label>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
+            <button class="btn btn-sm btn-outline" onclick="cbCloseExamEdit()">取消</button>
+            <button class="btn btn-sm btn-primary" onclick="cbSaveExamEdit()">保存修改</button>
+          </div>
+        </div>
+      </div>
 
       <!-- =================================================================
            模块 4: 🏛️ 文言文“考频通关地图”工作台 (tab-classical)

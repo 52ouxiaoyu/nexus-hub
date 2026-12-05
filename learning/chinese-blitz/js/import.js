@@ -1710,7 +1710,13 @@
     if (!draft.complete) {
       if (!window.cbImportQuestions) return toast("写入接口未就绪，请刷新页面", "error");
       const res = window.cbImportQuestions(S.parsed.map(toBankItem));
-      toast(`已入库 ${res.added} 题` + (res.skipped ? `，跳过重复 ${res.skipped} 题` : ""), "ok");
+      const missing = Math.max(0, (draft.total || 0) - (draft.scored || 0));
+      toast(
+        `已入库 ${res.added} 题` + (res.skipped ? `，跳过重复 ${res.skipped} 题` : "") +
+        `；${missing} 题没填分，未生成试卷记录，看板里不会出现。` +
+        `补全分数再入库，或到「试卷管理」查看这类记录。`,
+        "error"
+      );
       S.parsed = [];
       renderSteps();
       // 题库变了要整页刷新：STATE.questions 是 refreshAllData 时才拉的，

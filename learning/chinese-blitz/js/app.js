@@ -38,6 +38,21 @@ async function apiGet(url) {
   return res.json();
 }
 
+// v2.9：通用请求（PATCH / DELETE），本地 shim 与真实后端都走同一条路径
+async function apiSend(url, method, payload) {
+  const init = { method, headers: { "Content-Type": "application/json" } };
+  if (payload !== undefined) init.body = JSON.stringify(payload);
+  const res = await fetch(url, init);
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { message: text }; }
+  if (!res.ok) {
+    const d = data.detail || data.error || {};
+    throw new Error(typeof d === "string" ? d : (d.message || `HTTP ${res.status}`));
+  }
+  return data;
+}
+
 async function apiPost(url, payload = {}) {
   const res = await fetch(url, {
     method: "POST",
@@ -97,6 +112,7 @@ async function refreshAllData() {
     renderPrintSheet();
     renderToday();
     renderNavCounts();
+    renderExamManager();
   } catch (err) {
     console.error("初始化数据失败:", err);
   }
@@ -112,6 +128,7 @@ const TAB_GROUP = {
   "tab-blitz": "train",
   "tab-progress": "train",
   "tab-import": "train",
+  "tab-exams-manage": "manage",
   "tab-classical": "lib",
   "tab-poetry": "lib",
   "tab-modern": "lib",
@@ -145,6 +162,7 @@ function switchTab(tabId) {
 
   if (tabId === "tab-today") renderToday();
   if (tabId === "tab-import" && typeof window.cbImpMount === "function") window.cbImpMount();
+  if (tabId === "tab-exams-manage") renderExamManager();
   // 计时只在训练舱做题时走，切走即暂停（回到训练舱从暂停处继续）
   if (tabId === "tab-blitz") startBlitzTimer();
   else if (typeof pauseBlitzTimer === "function") pauseBlitzTimer();
@@ -454,6 +472,12 @@ function renderNavCounts() {
   if (qb) qb.textContent = `${stats ? stats.total : 0} 题`;
   const wb = document.getElementById("nav-badge-words");
   if (wb) wb.textContent = `${stats ? stats.words : 0} 词`;
+  // 侧栏的试卷份数必须来自真实数据，不能再写死
+  const eb = document.getElementById("nav-badge-exams");
+  if (eb) {
+    const n = ((STATE.overview || {}).exams || []).length;
+    eb.textContent = `${n} 份卷`;
+  }
 }
 
 function renderTopHeader() {
@@ -1837,6 +1861,167 @@ async function submitNewExamRecord() {
     await refreshAllData();
   } catch (err) {
     errEl.style.display = "block";
-    errEl.innerHTML = `<div style="background:#fdf2f0;border:1px solid var(--accent-red);color:#8a1f14;padding:8px 12px;border-radius:6px;font-size:12.5px;">${err.detail || err.message}</div>`;
+    errEl.innerHTML = `<div style="background:#fdf2f0;border:1px solid var(--accent-red);color:#8a1f14;padding:8px 12px;border-radius:6px;font-size:12.5px;">${escHtml(err.detail || err.message)}</div>`;
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// v2.9 试卷档案管理：集中查看 / 改名改期 / 删除
+// ---------------------------------------------------------------------------
+let examEditId = null;
+
+function renderExamManager() {
+  const box = document.getElementById("exam-manager-list");
+  if (!box) return;
+  const exams = ((STATE.overview || {}).exams || []).slice();
+  const questions = STATE.questions || [];
+
+  // 只有题目、没生成病历的卷：按 source_name 反查，让用户知道"录了却看不到"的卷在哪
+  const examNames = new Set(exams.map((e) => String(e.exam_name || "").trim()));
+  const orphan = {};
+  questions.forEach((q) => {
+    if (q.import_origin !== "user") return; // 种子题不算"录入的卷"，否则误报几十条
+    const src = String(q.source_name || "").trim();
+    if (src && !examNames.has(src)) orphan[src] = (orphan[src] || 0) + 1;
+  });
+  const orphanRows = Object.entries(orphan).sort((a, b) => b[1] - a[1]);
+
+  const sumMax = exams.reduce((s, e) => s + Number(e.total_max_score || 0), 0);
+  const sumGot = exams.reduce((s, e) => s + Number(e.total_actual_score || 0), 0);
+  const sumCards = exams.reduce((s, e) => s + Number(e.card_count || 0), 0);
+  const sumBox = document.getElementById("exam-manager-summary");
+  if (sumBox) {
+    sumBox.innerHTML = `
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <span class="badge badge-indigo">正式试卷 ${exams.length} 份</span>
+        <span class="badge badge-jade">累计 ${sumGot} / ${sumMax} 分</span>
+        <span class="badge badge-gold">失分卡 ${sumCards} 张</span>
+        <span class="badge ${orphanRows.length ? "badge-red" : "badge-indigo"}">仅入题库 ${orphanRows.length} 种来源</span>
+      </div>`;
+  }
+
+  if (!exams.length) {
+    box.innerHTML = `<div style="padding:22px;text-align:center;color:var(--text-secondary);font-size:13px;">
+      还没有正式试卷记录。点右上角「录入新试卷」，把试题卷 + 批改后的答题卷传进来；
+      <strong>分数填齐才会生成一份试卷记录</strong>。
+    </div>`;
+  } else {
+    const rows = exams
+      .map((e) => {
+        const rate = Number(e.total_max_score) > 0
+          ? (Math.round((Number(e.total_actual_score) / Number(e.total_max_score)) * 1000) / 10)
+          : 0;
+        return `
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:9px 8px;white-space:nowrap;">${escHtml(e.exam_date || "--")}</td>
+            <td style="padding:9px 8px;"><strong>${escHtml(e.exam_name || "未命名")}</strong>
+              <div style="font-size:11px;color:var(--text-secondary);">${escHtml(e.paper_type || "")} · ID ${e.id}</div>
+            </td>
+            <td style="padding:9px 8px;white-space:nowrap;">${e.total_actual_score} / ${e.total_max_score}
+              <div style="font-size:11px;color:var(--text-secondary);">${rate}%</div>
+            </td>
+            <td style="padding:9px 8px;text-align:center;">${e.module_count || 0}</td>
+            <td style="padding:9px 8px;text-align:center;">${e.card_count || 0}</td>
+            <td style="padding:9px 8px;font-size:11px;color:var(--text-secondary);white-space:nowrap;">${escHtml(e.created_at || "--")}</td>
+            <td style="padding:9px 8px;white-space:nowrap;">
+              <button class="btn btn-sm btn-outline" onclick="cbViewExam(${e.id})">查看</button>
+              <button class="btn btn-sm btn-outline" onclick="cbOpenExamEdit(${e.id})">改名</button>
+              <button class="btn btn-sm btn-outline" onclick="cbDeleteExam(${e.id})" style="color:#a01c1c;">删除</button>
+            </td>
+          </tr>`;
+      })
+      .join("");
+    box.innerHTML = `
+      <div class="card-title" style="margin-bottom:8px;"><span>📋 已入库试卷（${exams.length}）</span></div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+          <thead style="color:var(--text-secondary);font-size:11.5px;">
+            <tr><th style="text-align:left;padding:6px 8px;">日期</th><th style="text-align:left;padding:6px 8px;">试卷名称</th>
+            <th style="text-align:left;padding:6px 8px;">得分</th><th style="padding:6px 8px;">模块</th>
+            <th style="padding:6px 8px;">失分卡</th><th style="text-align:left;padding:6px 8px;">录入时间</th>
+            <th style="text-align:left;padding:6px 8px;">操作</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }
+
+  const ob = document.getElementById("exam-manager-orphan");
+  if (ob) {
+    ob.innerHTML = `
+      <div class="card-title" style="margin-bottom:8px;"><span>📦 只进了题库、没生成诊断的来源（${orphanRows.length}）</span></div>
+      ${
+        orphanRows.length
+          ? `<div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;line-height:1.7;">
+               这些卷当时<strong>分数没填齐</strong>，系统只把题目存进题库，没有生成试卷记录，
+               所以看板里看不到它们。重新录入并把每题分数补齐，才会出现正式试卷。
+             </div>
+             <div style="display:flex;flex-wrap:wrap;gap:8px;">
+               ${orphanRows.map(([name, n]) => `<span class="badge badge-gold" title="${escHtml(name)}">${escHtml(name)} · ${n} 题</span>`).join("")}
+             </div>`
+          : `<div style="font-size:12.5px;color:var(--text-secondary);">没有这类记录——每份录入的卷都生成了诊断。</div>`
+      }`;
+  }
+}
+
+function cbViewExam(id) {
+  STATE.selectedExamId = Number(id);
+  switchTab("tab-dashboard");
+  renderDashboard();
+}
+
+function cbOpenExamEdit(id) {
+  const ex = ((STATE.overview || {}).exams || []).find((e) => e.id === Number(id));
+  if (!ex) return;
+  examEditId = Number(id);
+  document.getElementById("exam-edit-name").value = ex.exam_name || "";
+  document.getElementById("exam-edit-date").value = ex.exam_date || "";
+  document.getElementById("exam-edit-type").value = ex.paper_type || "";
+  document.getElementById("exam-edit-notes").value = ex.notes || "";
+  const modal = document.getElementById("exam-edit-modal");
+  modal.style.display = "flex";
+}
+
+function cbCloseExamEdit() {
+  examEditId = null;
+  const modal = document.getElementById("exam-edit-modal");
+  if (modal) modal.style.display = "none";
+}
+
+async function cbSaveExamEdit() {
+  if (!examEditId) return;
+  const name = document.getElementById("exam-edit-name").value.trim();
+  if (!name) return alert("试卷名称不能为空");
+  try {
+    await apiSend(`/api/exams/${examEditId}`, "PATCH", {
+      exam_name: name,
+      exam_date: document.getElementById("exam-edit-date").value,
+      paper_type: document.getElementById("exam-edit-type").value.trim(),
+      notes: document.getElementById("exam-edit-notes").value.trim(),
+    });
+    cbCloseExamEdit();
+    await refreshAllData();
+    alert("试卷信息已保存");
+  } catch (err) {
+    alert("修改失败：" + err.message);
+  }
+}
+
+async function cbDeleteExam(id) {
+  const ex = ((STATE.overview || {}).exams || []).find((e) => e.id === Number(id));
+  if (!ex) return;
+  const msg = `确定删除《${String(ex.exam_name || "").slice(0, 40)}》吗？\n\n将同时删除 ${ex.module_count || 0} 个模块分数、${ex.card_count || 0} 张失分卡和对应任务。\n题库里的母题会保留。此操作不可撤销。`;
+  if (!confirm(msg)) return;
+  try {
+    const res = await apiSend(`/api/exams/${Number(id)}`, "DELETE");
+    const left = loadTasks().filter((t) => Number(t.exam_id) !== Number(id));
+    saveTasks(left);
+    if (Number(STATE.selectedExamId) === Number(id)) STATE.selectedExamId = null;
+    await refreshAllData();
+    renderTodayTasks();
+    alert(res.message || "已删除");
+  } catch (err) {
+    alert("删除失败：" + err.message);
   }
 }

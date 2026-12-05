@@ -952,6 +952,8 @@
           "常规板块";
       }
       ex.modules = mods;
+      ex.module_count = mods.length;
+      ex.card_count = T("progress_cards").filter((c) => c.exam_id === ex.id).length;
     }
 
     const campaigns = sortRows(clone(T("blitz_campaigns")), [["is_primary_lock", -1], ["id", 1]]);
@@ -1067,6 +1069,68 @@
 
     saveState();
     return { status: "ok", exam_id: examId, message: "✅ 考试病历单与ABC失分账本已精准入库！" };
+  }
+
+  // ---------------------------------------------------------------------------
+  // v2.9 试卷档案管理：列表 / 改名改期 / 级联删除
+  // 只动 exams、exam_module_scores、progress_cards；题库题目刻意保留，
+  // 因为题目是跨卷可复用的资产，删一次考试不该把母题一起抹掉。
+  // ---------------------------------------------------------------------------
+  function apiListExams() {
+    const cards = T("progress_cards");
+    const mods = T("exam_module_scores");
+    const exams = sortRows(clone(T("exams")), [["exam_date", -1], ["id", -1]]);
+    return exams.map((ex) => ({
+      ...ex,
+      module_count: mods.filter((m) => m.exam_id === ex.id).length,
+      card_count: cards.filter((c) => c.exam_id === ex.id).length,
+    }));
+  }
+
+  function apiUpdateExam(id, p) {
+    const ex = T("exams").find((e) => e.id === id);
+    if (!ex) throw HttpError(404, "找不到这份试卷记录");
+    const fields = ["exam_name", "exam_date", "paper_type", "grade_stage", "notes"];
+    for (const k of fields) {
+      if (p[k] !== undefined && String(p[k]).trim()) ex[k] = String(p[k]).trim();
+    }
+    // 改名后失分卡的来源标签要跟着变，否则进步本里还挂着旧卷名。
+    if (p.exam_name !== undefined && String(p.exam_name).trim()) {
+      const newName = String(p.exam_name).trim();
+      T("progress_cards").forEach((c) => {
+        if (c.exam_id === id) c.source_label = newName;
+      });
+    }
+    saveState();
+    return { status: "ok", exam_id: id, message: "✅ 试卷信息已更新" };
+  }
+
+  function apiDeleteExam(id) {
+    const exams = T("exams");
+    const idx = exams.findIndex((e) => e.id === id);
+    if (idx < 0) throw HttpError(404, "找不到这份试卷记录");
+    const name = exams[idx].exam_name;
+    exams.splice(idx, 1);
+    let removedMods = 0;
+    let removedCards = 0;
+    for (const table of ["exam_module_scores", "progress_cards"]) {
+      const arr = T(table);
+      for (let i = arr.length - 1; i >= 0; i -= 1) {
+        if (arr[i].exam_id === id) {
+          arr.splice(i, 1);
+          if (table === "exam_module_scores") removedMods += 1;
+          else removedCards += 1;
+        }
+      }
+    }
+    saveState();
+    return {
+      status: "ok",
+      deleted_exam_id: id,
+      removed_modules: removedMods,
+      removed_cards: removedCards,
+      message: `已删除《${name}》及其模块分数 / 失分卡；题库题目保留。`,
+    };
   }
 
   function apiQuestions(query) {
@@ -1414,6 +1478,9 @@
 
     if (path === "/api/overview" && method === "GET") return apiOverview();
     if ((m = path.match(/^\/api\/campaigns\/(\d+)\/lock$/)) && method === "POST") return apiLockCampaign(Number(m[1]));
+    if (path === "/api/exams" && method === "GET") return apiListExams();
+    if ((m = path.match(/^\/api\/exams\/(\d+)$/)) && method === "PATCH") return apiUpdateExam(Number(m[1]), body);
+    if ((m = path.match(/^\/api\/exams\/(\d+)$/)) && method === "DELETE") return apiDeleteExam(Number(m[1]));
     if (path === "/api/exams" && method === "POST") return apiCreateExam(body);
     if (path === "/api/questions" && method === "GET") return apiQuestions(query);
     if (path === "/api/blitz/submit" && method === "POST") return apiBlitzSubmit(body);
@@ -1538,6 +1605,7 @@
       rows.push({
         id: maxId,
         source_name: it.source_name || "导入试卷",
+        import_origin: "user", // 区分用户录入题与初始种子题，供试卷管理页识别"只入题库"的卷
         year: null,
         module_code: it.module_code || "INFO_READ",
         module_name: it.module_name || "",
