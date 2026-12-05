@@ -10,8 +10,11 @@
  *  - Key 优先用请求里用户自己填的，其次用 Cloudflare 环境变量 BIGMODEL_API_KEY，
  *    最后回退到内置免费 Key（BUILTIN_KEY），实现零配置直接可用。
  *
+ * 免费档并发只有 1 条：GLM-4.6V-Flash 撞上 429「访问量过大」时，
+ * 自动降级到同样免费的 GLM-4V-Flash（同 Key、并发池独立），用户无感。
+ *
  * 入参：{ prompt, images: ["<base64>"], model?, key? }
- * 出参：{ ok: true, text, usage } 或 { error: { message } }
+ * 出参：{ ok: true, text, model, usage } 或 { error: { message } }
  * ========================================================================== */
 
 const CORS = {
@@ -21,8 +24,19 @@ const CORS = {
 };
 
 const BASE = "https://open.bigmodel.cn/api/paas/v4";
-const MODELS = new Set(["glm-4.6v-flash", "glm-4v-flash"]);
+const PRIMARY = "glm-4.6v-flash"; // 主力：识别更强，128K 上下文
+const FALLBACK = "glm-4v-flash"; // 备胎：同样免费，独立并发池，max_tokens≤1024
+const MODELS = new Set([PRIMARY, FALLBACK]);
 const MAX_IMAGES = 1; // 一次只送一页，避免整卷超长导致漏题
+
+// 主模型限流/报错时自动依次尝试的队列（去重，保留顺序）
+function modelChain(requested) {
+  const chain = [];
+  for (const m of [requested, PRIMARY, FALLBACK]) {
+    if (MODELS.has(m) && !chain.includes(m)) chain.push(m);
+  }
+  return chain;
+}
 
 // 内置免费 Key：智谱 GLM-4.6V-Flash，官方标注输入/输出全免费。
 // 放在服务端，浏览器看不到；用户自填的 Key / Cloudflare 环境变量优先于它。
@@ -99,29 +113,53 @@ export async function onRequestPost(context) {
     max_tokens: 6000,
   };
 
-  try {
-    const res = await fetch(`${BASE}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${key}`,
-      },
-      body: JSON.stringify(body),
-    });
-    const text = await res.text();
+  const chain = modelChain(model);
+  const problems = [];
 
-    if (!res.ok) {
-      let msg = text.slice(0, 300);
-      try {
-        const j = JSON.parse(text);
-        msg = (j.error && (j.error.message || j.error.code)) || msg;
-      } catch (e) {}
-      return json(res.status, { error: { message: `视觉模型返回 ${res.status}：${msg}` } });
+  for (let i = 0; i < chain.length; i += 1) {
+    const m = chain[i];
+    const attemptBody = {
+      ...body,
+      model: m,
+      // glm-4v-flash 的 max_tokens 上限是 1024，超限会报「max_tokens参数非法」
+      max_tokens: m === FALLBACK ? 1024 : 6000,
+    };
+    try {
+      const res = await fetch(`${BASE}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify(attemptBody),
+      });
+      const text = await res.text();
+
+      if (!res.ok) {
+        let msg = text.slice(0, 200);
+        try {
+          const j = JSON.parse(text);
+          msg = (j.error && (j.error.message || j.error.code)) || msg;
+        } catch (e) {}
+        problems.push(`${m}: ${res.status} ${msg}`);
+        continue; // 换下一个免费模型
+      }
+
+      const j = JSON.parse(text);
+      const out = messageOf(j);
+      if (!out.trim()) {
+        problems.push(`${m}: 返回内容为空`);
+        continue;
+      }
+      return json(200, { ok: true, text: out, model: m, usage: j.usage || null });
+    } catch (err) {
+      problems.push(`${m}: 请求失败 ${err.message}`);
     }
-
-    const j = JSON.parse(text);
-    return json(200, { ok: true, text: messageOf(j), usage: j.usage || null });
-  } catch (err) {
-    return json(502, { error: { message: `视觉模型请求失败：${err.message}` } });
   }
+
+  return json(502, {
+    error: {
+      message: `所有免费视觉模型都不可用（${problems.join("；")}）。请稍后重试。`,
+    },
+  });
 }
