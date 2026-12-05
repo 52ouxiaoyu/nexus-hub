@@ -26,7 +26,7 @@ const STATE = {
 document.addEventListener("DOMContentLoaded", async () => {
   await refreshAllData();
   liveUpdateEssayRatio();
-  startBlitzTimer();
+  // 计时器不在这里启动：只有真正切到训练舱才开始计时，避免停在首页空转。
 });
 
 async function apiGet(url) {
@@ -145,6 +145,9 @@ function switchTab(tabId) {
 
   if (tabId === "tab-today") renderToday();
   if (tabId === "tab-import" && typeof window.cbImpMount === "function") window.cbImpMount();
+  // 计时只在训练舱做题时走，切走即暂停（回到训练舱从暂停处继续）
+  if (tabId === "tab-blitz") startBlitzTimer();
+  else if (typeof pauseBlitzTimer === "function") pauseBlitzTimer();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -460,7 +463,7 @@ function renderTopHeader() {
   const activeCamp = ov.active_campaign;
   const lockEl = document.getElementById("header-locked-target");
   if (activeCamp) {
-    lockEl.innerHTML = `🎯 锁定靶心：<strong>${activeCamp.module_name}</strong> ${activeCamp.completed_question_count}/${activeCamp.target_question_count} 题 · ${activeCamp.current_score_rate}% → 目标 ${activeCamp.target_score_rate}%`;
+    lockEl.innerHTML = `🎯 锁定靶心：<strong>${escHtml(activeCamp.module_name)}</strong> ${activeCamp.completed_question_count}/${activeCamp.target_question_count} 题 · ${activeCamp.current_score_rate}% → 目标 ${activeCamp.target_score_rate}%`;
   }
 
   const stats = ov.progress_book_stats;
@@ -487,7 +490,7 @@ function renderDashboard() {
   selector.innerHTML = ov.exams
     .map(
       (ex) =>
-        `<option value="${ex.id}" ${ex.id === STATE.selectedExamId ? "selected" : ""}>${ex.exam_date} | ${ex.exam_name} (${ex.total_actual_score}/${ex.total_max_score}分)</option>`
+        `<option value="${ex.id}" ${ex.id === STATE.selectedExamId ? "selected" : ""}>${escHtml(ex.exam_date)} | ${escHtml(ex.exam_name)} (${ex.total_actual_score}/${ex.total_max_score}分)</option>`
     )
     .join("");
 
@@ -495,7 +498,9 @@ function renderDashboard() {
   if (!currentExam) return;
 
   const lostTotal = (currentExam.total_max_score - currentExam.total_actual_score).toFixed(1);
-  const scoreRate = ((currentExam.total_actual_score / currentExam.total_max_score) * 100).toFixed(1);
+  const scoreRate = currentExam.total_max_score > 0
+    ? ((currentExam.total_actual_score / currentExam.total_max_score) * 100).toFixed(1)
+    : "0.0";
   const lowestMod = currentExam.modules && currentExam.modules.length > 0 ? currentExam.modules[0] : null;
 
   // 顶部 4 个 KPI 卡片
@@ -533,18 +538,18 @@ function renderDashboard() {
           : "var(--accent-jade)";
       return `
         <tr>
-          <td><span class="badge ${idx < 2 ? "badge-red" : "badge-indigo"}">NO.${idx + 1}</span> <strong>${m.module_name}</strong></td>
+          <td><span class="badge ${idx < 2 ? "badge-red" : "badge-indigo"}">NO.${idx + 1}</span> <strong>${escHtml(m.module_name)}</strong></td>
           <td><strong>${m.actual_score}</strong> / ${m.max_score}分 <span style="color:var(--accent-red);font-size:12px;">(-${m.lost_score})</span></td>
           <td style="width:170px;">
             <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px;">
-              <strong>${m.score_rate}%</strong>
+              <strong>${m.max_score > 0 ? (Math.round(m.actual_score / m.max_score * 1000) / 10) : 0}%</strong>
               <span style="color:var(--text-muted);">失 ${m.lost_score} 分</span>
             </div>
             <div class="progress-track">
               <div class="progress-fill" style="width:${Math.min(100, m.score_rate)}%;background:${barColor};"></div>
             </div>
           </td>
-          <td style="font-size:12px;color:var(--text-secondary);">${m.roi_difficulty}</td>
+          <td style="font-size:12px;color:var(--text-secondary);">${escHtml(m.roi_difficulty)}</td>
           <td>
             <button class="btn btn-sm btn-outline" onclick="jumpToModuleBlitz('${m.module_code}')">🎯 去刷母题</button>
           </td>
@@ -567,7 +572,7 @@ function renderDashboard() {
       <tbody>${modRows}</tbody>
     </table>
     <div style="margin-top:10px;font-size:12.5px;color:var(--text-secondary);background:#faf8f3;padding:8px 12px;border-radius:6px;">
-      💡 <strong>CT 诊断结论：</strong>${currentExam.notes || ""}
+      💡 <strong>CT 诊断结论：</strong>${escHtml(currentExam.notes || "")}
     </div>
   `;
 
@@ -576,7 +581,9 @@ function renderDashboard() {
     .map((c) => {
       const isLocked = c.is_primary_lock === 1;
       const isDone = c.status === "5_COMPLETED";
-      const pct = Math.min(100, Math.round((c.completed_question_count / c.target_question_count) * 100));
+      const pct = c.target_question_count > 0
+        ? Math.min(100, Math.round((c.completed_question_count / c.target_question_count) * 100))
+        : 0;
       return `
         <div style="border:1.5px solid ${isLocked ? "var(--accent-red)" : "var(--border-color)"};background:${isLocked ? "#fffafa" : "#fff"};border-radius:8px;padding:12px 14px;margin-bottom:10px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
@@ -584,7 +591,7 @@ function renderDashboard() {
               <span class="badge ${isLocked ? "badge-red" : isDone ? "badge-jade" : "badge-indigo"}">
                 ${isLocked ? "🔒 当前唯一主锁" : isDone ? "✅ 已通关归档" : "⏳ 候补待命"}
               </span>
-              <strong style="font-size:14px;margin-left:6px;">${c.module_name} · ${c.sub_topic || ""}</strong>
+              <strong style="font-size:14px;margin-left:6px;">${escHtml(c.module_name)} · ${escHtml(c.sub_topic || "")}</strong>
             </div>
             ${
               !isLocked
@@ -598,7 +605,7 @@ function renderDashboard() {
           <div class="progress-track" style="height:8px;margin-bottom:6px;">
             <div class="progress-fill" style="width:${pct}%;background:${isDone ? "var(--accent-jade)" : "var(--accent-red)"};"></div>
           </div>
-          <div style="font-size:11.5px;color:var(--text-muted);">📅 每日配额：${c.daily_schedule_str || "每日限时2篇+三维复盘"}</div>
+          <div style="font-size:11.5px;color:var(--text-muted);">📅 每日配额：${escHtml(c.daily_schedule_str || "每日限时2篇+三维复盘")}</div>
         </div>
       `;
     })
@@ -647,8 +654,8 @@ function renderDashboard() {
       };
       return `
         <tr>
-          <td><strong>${ex.exam_date}</strong></td>
-          <td><strong>${ex.exam_name}</strong></td>
+          <td><strong>${escHtml(ex.exam_date)}</strong></td>
+          <td><strong>${escHtml(ex.exam_name)}</strong></td>
           <td><span class="badge ${ex.total_actual_score >= 95 ? "badge-jade" : "badge-red"}" style="font-size:13px;">${ex.total_actual_score} / ${ex.total_max_score}</span></td>
           <td>${getModStr("INFO_READ")}</td>
           <td>${getModStr("DICTATION")}</td>
@@ -710,7 +717,7 @@ function jumpToModuleBlitz(moduleCode) {
 // ---------------------------------------------------------------------------
 
 function startBlitzTimer() {
-  if (STATE.blitzTimerInterval) clearInterval(STATE.blitzTimerInterval);
+  if (STATE.blitzTimerInterval) return; // 幂等：已经在走就不叠加
   STATE.blitzTimerInterval = setInterval(() => {
     STATE.blitzTimerSeconds += 1;
     const mins = String(Math.floor(STATE.blitzTimerSeconds / 60)).padStart(2, "0");
@@ -718,6 +725,13 @@ function startBlitzTimer() {
     const disp = document.getElementById("blitz-timer-display");
     if (disp) disp.textContent = `⏱️ ${mins}:${secs}`;
   }, 1000);
+}
+
+function pauseBlitzTimer() {
+  if (STATE.blitzTimerInterval) {
+    clearInterval(STATE.blitzTimerInterval);
+    STATE.blitzTimerInterval = null;
+  }
 }
 
 function resetBlitzTimer() {
@@ -763,17 +777,17 @@ function renderCurrentBlitzQuestion() {
 
   const passageHtml = `
     <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:var(--accent-indigo);">
-      ${q.passage_title || q.module_name} ${q.passage_author ? `· ${q.passage_author}` : ""}
+      ${escHtml(q.passage_title || q.module_name)} ${q.passage_author ? `· ${escHtml(q.passage_author)}` : ""}
     </div>
-    <div style="white-space:pre-wrap;">${q.passage_content || "（无独立长文背景，请直接审读下方题干）"}</div>
+    <div style="white-space:pre-wrap;">${escHtml(q.passage_content || "（无独立长文背景，请直接审读下方题干）")}</div>
     ${
       q.passage_notes
-        ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #ccc;font-size:12.5px;color:var(--text-secondary);"><strong>【注释与破题线索】</strong>${q.passage_notes}</div>`
+        ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed #ccc;font-size:12.5px;color:var(--text-secondary);"><strong>【注释与破题线索】</strong>${escHtml(q.passage_notes)}</div>`
         : ""
     }
   `;
   document.getElementById("blitz-passage-box").innerHTML = passageHtml;
-  document.getElementById("blitz-stem-box").innerHTML = `【题干设问】${q.question_stem}`;
+  document.getElementById("blitz-stem-box").innerHTML = `【题干设问】${escHtml(q.question_stem)}`;
 
   // 如果是选择题，渲染可点击选项
   const optBox = document.getElementById("blitz-options-container");
@@ -852,19 +866,19 @@ function renderBlitz3DResult(q, stuAns, res) {
 
   const dirHtml =
     analysis.dim2_direction_warnings && analysis.dim2_direction_warnings.length > 0
-      ? analysis.dim2_direction_warnings.map((w) => `<li>${w}</li>`).join("")
+      ? analysis.dim2_direction_warnings.map((w) => `<li>${escHtml(w)}</li>`).join("")
       : "<li>作答结构与分点方向良好。</li>";
 
   const upgHtml = (analysis.dim3_term_upgrades || [])
     .map(
       (u) =>
-        `<li>将【${u.original}】改成阅卷更认的说法：<strong style="color:var(--accent-indigo);">${u.upgrade}</strong></li>`
+        `<li>将【${escHtml(u.original)}】改成阅卷更认的说法：<strong style="color:var(--accent-indigo);">${escHtml(u.upgrade)}</strong></li>`
     )
     .join("");
 
   document.getElementById("blitz-3d-result-body").innerHTML = `
     <div style="background:#faf8f3;padding:10px 12px;border-radius:6px;margin-bottom:14px;font-size:13px;line-height:1.8;">
-      <strong>【参考答案】</strong><br/>${res.standard_answer}
+      <strong>【参考答案】</strong><br/>${escHtml(res.standard_answer)}
     </div>
 
     <div style="background:#f0f4fc;padding:8px 12px;border-radius:6px;margin-bottom:10px;font-size:12.5px;color:#3d4a7a;">
@@ -1038,21 +1052,21 @@ function renderProgressBookSection() {
         <div class="progress-card-item ${cls}" id="pcard-${c.id}">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
             <div>
-              <span class="badge ${isRed ? "badge-red" : isStruck ? "badge-jade" : "badge-indigo"}">${c.stage_label}</span>
-              <span class="badge badge-gold">${c.loss_category}类失分 · -${c.lost_score}分</span>
-              <strong style="margin-left:6px;font-size:13.5px;">[${c.module_name}] ${c.source_label} ${c.question_no || ""}</strong>
+              <span class="badge ${isRed ? "badge-red" : isStruck ? "badge-jade" : "badge-indigo"}">${escHtml(c.stage_label)}</span>
+              <span class="badge badge-gold">${escHtml(c.loss_category)}类失分 · -${c.lost_score}分</span>
+              <strong style="margin-left:6px;font-size:13.5px;">[${escHtml(c.module_name)}] ${escHtml(c.source_label)} ${escHtml(c.question_no || "")}</strong>
             </div>
             <div style="font-size:12px;color:var(--text-muted);">
-              下次复盘：<strong>${c.next_review_date}</strong> | 通关 ${c.pass_count} 次 / 卡壳 ${c.fail_count} 次
+              下次复盘：<strong>${escHtml(c.next_review_date)}</strong> | 通关 ${c.pass_count} 次 / 卡壳 ${c.fail_count} 次
             </div>
           </div>
 
           <div class="card-stem-title" style="font-weight:700;font-size:14px;margin-bottom:6px;">
-            📌 关键题干摘要：${c.key_stem_snippet}
+            📌 关键题干摘要：${escHtml(c.key_stem_snippet)}
           </div>
 
           <div style="font-size:13px;color:var(--accent-red);margin-bottom:6px;">
-            ❌ <strong>当时错答：</strong>${c.student_wrong_answer}
+            ❌ <strong>当时错答：</strong>${escHtml(c.student_wrong_answer)}
           </div>
 
           <!-- 1-2-7-15 遮罩区（点击揭开遮罩核对） -->
@@ -1062,19 +1076,19 @@ function renderProgressBookSection() {
               <button class="btn btn-sm btn-outline" onclick="toggleCardMask(${c.id})">👁️ 揭开/合上遮罩</button>
             </div>
             <div id="mask-content-${c.id}" class="masked-content ${isStruck ? "" : "is-blurred"}">
-              <div style="font-size:13px;margin-bottom:4px;">✅ <strong>标准答案采分点：</strong>${c.standard_right_answer}</div>
-              <div style="font-size:13px;margin-bottom:4px;">🧠 <strong>深层错因反思：</strong>${c.error_reason_reflection}</div>
-              <div style="font-size:13px;margin-bottom:4px;">🔑 <strong>核心知识点浓缩：</strong>${c.knowledge_point_summary}</div>
+              <div style="font-size:13px;margin-bottom:4px;">✅ <strong>标准答案采分点：</strong>${escHtml(c.standard_right_answer)}</div>
+              <div style="font-size:13px;margin-bottom:4px;">🧠 <strong>深层错因反思：</strong>${escHtml(c.error_reason_reflection)}</div>
+              <div style="font-size:13px;margin-bottom:4px;">🔑 <strong>核心知识点浓缩：</strong>${escHtml(c.knowledge_point_summary)}</div>
               ${
                 c.similar_examples
-                  ? `<div style="font-size:12.5px;color:var(--text-secondary);">🔗 <strong>同类印证：</strong>${c.similar_examples}</div>`
+                  ? `<div style="font-size:12.5px;color:var(--text-secondary);">🔗 <strong>同类印证：</strong>${escHtml(c.similar_examples)}</div>`
                   : ""
               }
             </div>
           </div>
 
           <div class="warning-banner">
-            ⚡ 下次考场警戒指令：${c.next_time_warning}
+            ⚡ 下次考场警戒指令：${escHtml(c.next_time_warning)}
           </div>
 
           ${
@@ -1153,7 +1167,7 @@ async function submitNewProgressCard() {
       <div style="background:#fdf2f0;border:1.5px solid var(--accent-red);padding:10px 14px;border-radius:6px;color:#8a1f14;">
         <strong>🛑 认知反思门禁拦截（拒绝假努力与浅层归因）：</strong>
         <ul style="padding-left:18px;margin-top:4px;">
-          ${errList.map((e) => `<li>${e}</li>`).join("")}
+          ${errList.map((e) => `<li>${escHtml(e)}</li>`).join("")}
         </ul>
       </div>
     `;
@@ -1180,10 +1194,14 @@ function renderTrapRadar() {
 }
 
 async function hitTrapRule(ruleId) {
-  await apiPost(`/api/trap-rules/${ruleId}/hit`, {});
-  const trapData = await apiGet("/api/trap-rules");
-  STATE.trapRules = trapData.trap_rules || [];
-  renderTrapRadar();
+  try {
+    await apiPost(`/api/trap-rules/${ruleId}/hit`, {});
+    const trapData = await apiGet("/api/trap-rules");
+    STATE.trapRules = trapData.trap_rules || [];
+    renderTrapRadar();
+  } catch (err) {
+    alert("踩坑记录失败：" + err.message);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1201,7 +1219,7 @@ function renderClassicalSection() {
     .map(
       (m) => `
       <div style="padding:7px 10px;border-bottom:1px solid var(--border-color);font-size:12.5px;">
-        <strong style="color:var(--accent-indigo);">${m.method}：</strong>${m.tip}
+        <strong style="color:var(--accent-indigo);">${escHtml(m.method)}：</strong>${escHtml(m.tip)}
       </div>
     `
     )
@@ -1212,8 +1230,8 @@ function renderClassicalSection() {
     .map(
       (c) => `
       <div style="display:flex;align-items:flex-start;gap:10px;padding:7px 0;border-bottom:1px solid var(--border-color);font-size:12.5px;">
-        <span class="badge badge-red" style="font-size:13px;min-width:28px;justify-content:center;">${c.char}</span>
-        <span>${c.desc}</span>
+        <span class="badge badge-red" style="font-size:13px;min-width:28px;justify-content:center;">${escHtml(c.char)}</span>
+        <span>${escHtml(c.desc)}</span>
       </div>
     `
     )
@@ -1264,17 +1282,17 @@ function renderClassicalWords() {
           <div>
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
               <div>
-                <span style="font-size:22px;font-weight:800;color:var(--accent-indigo);margin-right:6px;">${w.word}</span>
-                <span class="badge badge-indigo">${w.word_type_label || w.word_type} · ${w.freq_tier_label || w.freq_tier}</span>
+                <span style="font-size:22px;font-weight:800;color:var(--accent-indigo);margin-right:6px;">${escHtml(w.word)}</span>
+                <span class="badge badge-indigo">${escHtml(w.word_type_label || w.word_type)} · ${escHtml(w.freq_tier_label || w.freq_tier)}</span>
               </div>
               ${statusBadge}
             </div>
             <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px;">
-              课文溯源：${w.source_lesson || "高考核心母词"}
+              课文溯源：${escHtml(w.source_lesson || "高考核心母词")}
             </div>
             <div id="cword-mask-${w.id}" class="masked-content ${STATE.classicalMaskAll ? "is-blurred" : ""}" style="background:#faf8f3;padding:8px 12px;border-radius:6px;border:1px dashed #d5cbb8;">
               <ul style="padding-left:16px;font-size:12.5px;">${meaningsList}</ul>
-              <div style="margin-top:6px;font-size:12px;color:#8a1f14;font-weight:600;">💡 推断锦囊：${w.inference_tip || ""}</div>
+              <div style="margin-top:6px;font-size:12px;color:#8a1f14;font-weight:600;">💡 推断锦囊：${escHtml(w.inference_tip || "")}</div>
             </div>
           </div>
 
@@ -1302,10 +1320,14 @@ function toggleSingleWordMask(wordId) {
 }
 
 async function markClassicalWord(wordId, isPassed) {
-  await apiPost(`/api/classical-words/${wordId}/review`, { is_passed: isPassed });
-  const classicalData = await apiGet("/api/classical-words");
-  STATE.classicalData = classicalData;
-  renderClassicalWords();
+  try {
+    await apiPost(`/api/classical-words/${wordId}/review`, { is_passed: isPassed });
+    const classicalData = await apiGet("/api/classical-words");
+    STATE.classicalData = classicalData;
+    renderClassicalWords();
+  } catch (err) {
+    alert("文言实词进度保存失败：" + err.message);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1316,7 +1338,7 @@ function populatePoetryWorkspace() {
   STATE.poetryQuestions = STATE.questions.filter((q) => q.module_code === "POETRY");
   const sel = document.getElementById("poetry-question-selector");
   sel.innerHTML = STATE.poetryQuestions
-    .map((q) => `<option value="${q.id}">${q.source_name} · 《${q.passage_title}》(${q.passage_author})</option>`)
+    .map((q) => `<option value="${q.id}">${escHtml(q.source_name)} · 《${escHtml(q.passage_title)}》(${escHtml(q.passage_author)})</option>`)
     .join("");
   renderPoetryWorkspace();
 }
@@ -1330,12 +1352,12 @@ function renderPoetryWorkspace() {
   document.getElementById("poetry-eval-result").style.display = "none";
 
   document.getElementById("poetry-poem-display").innerHTML = `
-    <div style="font-size:18px;font-weight:800;color:var(--text-main);">${q.passage_title}</div>
-    <div style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">${q.passage_author || ""}</div>
-    <div style="white-space:pre-wrap;font-family:'Songti SC','Noto Serif SC',serif;font-size:16px;">${q.passage_content}</div>
+    <div style="font-size:18px;font-weight:800;color:var(--text-main);">${escHtml(q.passage_title)}</div>
+    <div style="font-size:13px;color:var(--text-secondary);margin-bottom:8px;">${escHtml(q.passage_author || "")}</div>
+    <div style="white-space:pre-wrap;font-family:'Songti SC','Noto Serif SC',serif;font-size:16px;">${escHtml(q.passage_content)}</div>
     ${
       q.passage_notes
-        ? `<div style="margin-top:10px;font-size:12.5px;color:var(--text-secondary);text-align:left;border-top:1px dashed #d5cbb8;padding-top:6px;">${q.passage_notes}</div>`
+        ? `<div style="margin-top:10px;font-size:12.5px;color:var(--text-secondary);text-align:left;border-top:1px dashed #d5cbb8;padding-top:6px;">${escHtml(q.passage_notes)}</div>`
         : ""
     }
   `;
@@ -1376,25 +1398,29 @@ async function evaluatePoetryDualAnswer() {
   }
 
   const combined = `①表层：${surface}\n②深层：${deep}`;
-  const res = await apiPost("/api/blitz/submit", {
-    question_id: q.id,
-    student_answer: combined,
-    time_spent_seconds: 0, // 从来没计过时，别替考生填一个「4 分钟」
-  });
+  try {
+    const res = await apiPost("/api/blitz/submit", {
+      question_id: q.id,
+      student_answer: combined,
+      time_spent_seconds: 0, // 从来没计过时，别替考生填一个「4 分钟」
+    });
 
-  const box = document.getElementById("poetry-eval-result");
-  box.style.display = "block";
-  const pts = res.analysis.dim1_scoring_points || [];
-  const hitPts = pts.filter((x) => x.hit).length;
-  box.innerHTML = `
-    <div style="background:#eef8f3;border:1px solid #b7e4cf;padding:12px;border-radius:8px;">
-      <div style="font-weight:700;color:var(--accent-jade);margin-bottom:6px;">
-        🔎 采分点关键词命中 ${hitPts} / ${pts.length} 个（机器按关键词比对，不是阅卷给分，最终以老师批改为准）
+    const box = document.getElementById("poetry-eval-result");
+    box.style.display = "block";
+    const pts = res.analysis.dim1_scoring_points || [];
+    const hitPts = pts.filter((x) => x.hit).length;
+    box.innerHTML = `
+      <div style="background:#eef8f3;border:1px solid #b7e4cf;padding:12px;border-radius:8px;">
+        <div style="font-weight:700;color:var(--accent-jade);margin-bottom:6px;">
+          🔎 采分点关键词命中 ${hitPts} / ${pts.length} 个（机器按关键词比对，不是阅卷给分，最终以老师批改为准）
+        </div>
+        <div style="font-size:12.5px;margin-bottom:6px;"><strong>【你的合成答案】</strong><br/>${escHtml(combined).replace(/\n/g, "<br/>")}</div>
+        <div style="font-size:12.5px;background:#fff;padding:8px;border-radius:4px;"><strong>【高考阅卷标准答案】</strong><br/>${escHtml(res.standard_answer)}</div>
       </div>
-      <div style="font-size:12.5px;margin-bottom:6px;"><strong>【你的合成答案】</strong><br/>${combined.replace(/\n/g, "<br/>")}</div>
-      <div style="font-size:12.5px;background:#fff;padding:8px;border-radius:4px;"><strong>【高考阅卷标准答案】</strong><br/>${res.standard_answer}</div>
-    </div>
-  `;
+    `;
+  } catch (err) {
+    alert("古诗判分失败：" + err.message);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1480,7 +1506,7 @@ function renderEssaySection() {
       (q) => `
       <div style="padding:8px 10px;border-bottom:1px solid var(--border-color);font-size:12.5px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
-          <span class="badge badge-gold">${q.theme_category}</span>
+          <span class="badge badge-gold">${escHtml(q.theme_category)}</span>
           <button class="btn btn-sm btn-outline" onclick="insertDialecticalQuote('${encodeURIComponent(q.quote_text)}')">➕ 插入第3步</button>
         </div>
         <div style="font-weight:600;color:var(--text-main);">“${q.quote_text}”</div>
@@ -1597,24 +1623,24 @@ async function runEssayLinter(saveRecord = true) {
     // 加减出来的，二百字段落折算不出作文总分。现在只报机械自检过了几项。
     scoreBadge.textContent = `机械自检：${rep.checks_passed}/${rep.checks_total} 项通过（不是作文评分）`;
 
-    const critiquesHtml = (rep.critiques || []).map((c) => `<li style="margin-bottom:4px;">${c}</li>`).join("");
+    const critiquesHtml = (rep.critiques || []).map((c) => `<li style="margin-bottom:4px;">${escHtml(c)}</li>`).join("");
     const bannedHtml =
       rep.banned_phrases_hit && rep.banned_phrases_hit.length > 0
         ? rep.banned_phrases_hit
-            .map((b) => `<div style="color:var(--accent-red);font-size:12.5px;">🚫 检测到套话/长句【${b.phrase}】：${b.reason}</div>`)
+            .map((b) => `<div style="color:var(--accent-red);font-size:12.5px;">🚫 检测到套话/长句【${escHtml(b.phrase)}】：${escHtml(b.reason)}</div>`)
             .join("")
         : `<div style="color:var(--accent-jade);font-size:12.5px;">✅ 零陈词滥调！未检测到“随着时代的发展/众所周知”等七不要废话。</div>`;
 
     const factHtml =
       rep.fact_errors && rep.fact_errors.length > 0
-        ? rep.fact_errors.map((f) => `<div style="color:var(--accent-red);font-weight:700;font-size:13px;">🚨 ${f}</div>`).join("")
+        ? rep.fact_errors.map((f) => `<div style="color:var(--accent-red);font-weight:700;font-size:13px;">🚨 ${escHtml(f)}</div>`).join("")
         : `<div style="color:var(--accent-jade);font-size:12.5px;">✅ 史实雷达扫描通过，无张冠李戴硬伤。</div>`;
 
     document.getElementById("essay-lint-result").innerHTML = `
       <div style="background:#faf8f3;border:1px solid #d8d0c0;border-radius:8px;padding:14px;">
         <h4 style="font-size:14px;color:var(--accent-indigo);margin-bottom:8px;">📋 微格段落合成预览（共 ${rep.total_chars} 字）：</h4>
         <div style="background:#fff;padding:12px;border-radius:6px;line-height:1.8;font-size:14px;margin-bottom:10px;border-left:4px solid var(--accent-jade);">
-          ${rep.combined_paragraph}
+          ${escHtml(rep.combined_paragraph)}
         </div>
         <ul style="padding-left:18px;font-size:13px;margin-bottom:8px;">${critiquesHtml}</ul>
         ${bannedHtml}
@@ -1641,10 +1667,10 @@ function renderPrintSheet() {
       .map(
         (c, i) => `
         <tr>
-          <td><strong>${i + 1}. ${c.module_name}</strong><br/><span style="font-size:11px;color:#555;">${c.source_label}</span></td>
-          <td>${c.key_stem_snippet}</td>
-          <td style="color:#a01c1c;"><strong>错因：</strong>${c.error_reason_reflection}</td>
-          <td><strong>规律：</strong>${c.knowledge_point_summary}<br/><strong style="color:#165c3e;">⚡警戒：${c.next_time_warning}</strong></td>
+          <td><strong>${i + 1}. ${escHtml(c.module_name)}</strong><br/><span style="font-size:11px;color:#555;">${escHtml(c.source_label)}</span></td>
+          <td>${escHtml(c.key_stem_snippet)}</td>
+          <td style="color:#a01c1c;"><strong>错因：</strong>${escHtml(c.error_reason_reflection)}</td>
+          <td><strong>规律：</strong>${escHtml(c.knowledge_point_summary)}<br/><strong style="color:#165c3e;">⚡警戒：${escHtml(c.next_time_warning)}</strong></td>
         </tr>
       `
       )
@@ -1653,7 +1679,7 @@ function renderPrintSheet() {
     container.innerHTML = `
       <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:10px;margin-bottom:14px;">
         <h2 style="font-size:19px;">《高考语文错题改进策略单页背诵清单》</h2>
-        <p style="font-size:12px;color:#444;">班级：某省重点中学 2026级高一 | 生成时间：${bundle.generated_at} | 铁律：每周日遮罩复盘，连过4轮即用红笔划掉！</p>
+        <p style="font-size:12px;color:#444;">班级：某省重点中学 2026级高一 | 生成时间：${escHtml(bundle.generated_at)} | 铁律：每周日遮罩复盘，连过4轮即用红笔划掉！</p>
       </div>
       <table class="data-table" style="font-size:12px;">
         <thead>
@@ -1676,7 +1702,7 @@ function renderPrintSheet() {
       .slice(0, 10)
       .map(
         (t, idx) =>
-          `<div style="margin-bottom:5px;font-size:12.5px;"><strong>${idx + 1}. [${t.module_name}]</strong> ${t.warning_instruction} <span style="font-size:11px;color:#888;">(历史踩坑${t.hit_count}次)</span></div>`
+          `<div style="margin-bottom:5px;font-size:12.5px;"><strong>${idx + 1}. [${escHtml(t.module_name)}]</strong> ${escHtml(t.warning_instruction)} <span style="font-size:11px;color:#888;">(历史踩坑${t.hit_count}次)</span></div>`
       )
       .join("");
 
@@ -1684,7 +1710,7 @@ function renderPrintSheet() {
       .slice(0, 6)
       .map(
         (q) =>
-          `<div style="margin-bottom:5px;font-size:12px;">• <strong>【${q.theme_category}】</strong>“${q.quote_text}”（${q.author_or_source}）</div>`
+          `<div style="margin-bottom:5px;font-size:12px;">• <strong>【${q.theme_category}】</strong>“${escHtml(q.quote_text)}”（${escHtml(q.author_or_source)}）</div>`
       )
       .join("");
 
@@ -1692,14 +1718,14 @@ function renderPrintSheet() {
       .slice(0, 5)
       .map(
         (m) =>
-          `<div style="margin-bottom:6px;font-size:12px;">• <strong>${m.person_or_concept}：</strong>${m.core_scene} ➔ <em>名言：${m.classic_quote}</em></div>`
+          `<div style="margin-bottom:6px;font-size:12px;">• <strong>${escHtml(m.person_or_concept)}：</strong>${escHtml(m.core_scene)} ➔ <em>名言：${escHtml(m.classic_quote)}</em></div>`
       )
       .join("");
 
     container.innerHTML = `
       <div style="text-align:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:12px;">
         <h2 style="font-size:19px;">⚡《考前 15 分钟 · D-1 语文天眼急救包（一页纸终极浓缩）》</h2>
-        <p style="font-size:12px;color:#444;">考生：${bundle.student_info} | 进考场发卷前 15 分钟唯一指定阅读材料</p>
+        <p style="font-size:12px;color:#444;">考生：${escHtml(bundle.student_info)} | 进考场发卷前 15 分钟唯一指定阅读材料</p>
       </div>
 
       <h3 style="font-size:14px;background:#eee;padding:4px 8px;margin-bottom:8px;">一、Top 10 高频踩坑条件反射警戒令（审题动笔前默念）</h3>
@@ -1726,9 +1752,9 @@ function renderPrintSheet() {
         (q, i) => `
         <div style="display:grid;grid-template-columns:1.1fr 0.9fr;gap:14px;border-bottom:1.5px dashed #aaa;padding:12px 0;">
           <div>
-            <div style="font-weight:700;font-size:13px;margin-bottom:4px;">【母题 ${i + 1}】${q.source_name} · ${q.question_no} (${q.module_name})</div>
-            <div style="font-size:12px;white-space:pre-wrap;margin-bottom:6px;">${(q.passage_content || "").slice(0, 220)}${(q.passage_content || "").length > 220 ? "..." : ""}</div>
-            <div style="font-size:12.5px;font-weight:600;">设问：${q.question_stem}</div>
+            <div style="font-weight:700;font-size:13px;margin-bottom:4px;">【母题 ${i + 1}】${escHtml(q.source_name)} · ${escHtml(q.question_no)} (${escHtml(q.module_name)})</div>
+            <div style="font-size:12px;white-space:pre-wrap;margin-bottom:6px;">${escHtml((q.passage_content || "").slice(0, 220))}${(q.passage_content || "").length > 220 ? "..." : ""}</div>
+            <div style="font-size:12.5px;font-weight:600;">设问：${escHtml(q.question_stem)}</div>
           </div>
           <div style="border:1px solid #bbb;border-radius:6px;padding:8px;min-height:120px;font-size:11.5px;color:#666;">
             <div>✍️ <strong>纸上三刷重做区 & 红笔三维批注（找漏点/找错点/术语升级）：</strong></div>

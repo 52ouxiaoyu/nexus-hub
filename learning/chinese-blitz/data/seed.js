@@ -87,7 +87,7 @@ window.__CB_SEED__ = {
     "module_name": "语言文字运用",
     "max_score": 16.0,
     "actual_score": 9.0,
-    "score_rate": 56.2,
+    "score_rate": 56.3,
     "planned_minutes": 15,
     "actual_minutes": 0,
     "time_deviation_reason": "Q20‘颗/棵’补写脱离横线逻辑缺口写成释义(-4)；客观题扣3分"
