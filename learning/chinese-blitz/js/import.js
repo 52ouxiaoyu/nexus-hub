@@ -51,6 +51,8 @@
     graded: 0, // 本次有多少题拿到批改分析
     examName: "",
     examDate: "",
+    pastePaper: "",
+    pasteSheet: "",
   };
 
   // ---------------------------------------------------------------- 工具
@@ -911,6 +913,10 @@
     const hasPaper = !!S.paperText;
     const hasParsed = S.parsed.length > 0;
     app.innerHTML = `
+      <div class="cb-imp-lead">
+        <b>录入顺序：</b>① 传试题卷 → ② 传已批改答题卷 → ③ 点「拆题并批改这一套」 → ④ 校对后入库。
+        没有 PDF？点上传框下面的「粘贴文字」也能录；照片/扫描件请先 OCR 成带文字层的 PDF。
+      </div>
       <div class="cb-imp-grid">
         <div class="cb-imp-col">
           <div class="card cb-imp-card">
@@ -924,6 +930,11 @@
                 <div><strong>拖入或点击选择试题卷 PDF</strong></div>
                 <div class="cb-imp-hint">需要带文字层的电子版；扫描件请先做 OCR</div>
               </div>
+            </div>
+            <button class="cb-imp-paste-toggle" onclick="cbImpTogglePaste('paper')">没有 PDF？粘贴试题卷文字</button>
+            <div class="cb-imp-paste" id="cb-imp-paste-paper" style="display:none;">
+              <textarea id="cb-imp-text-paper" rows="5" placeholder="把试题卷上的题目文字粘进来，保留大题号和小题号（如：一、现代文阅读 1. ……）" oninput="window.cbImpState.pastePaper=this.value">${esc(S.pastePaper)}</textarea>
+              <button class="btn btn-sm btn-primary" onclick="cbImpApplyText('paper')">用这段文字当试题卷</button>
             </div>
             ${
               hasPaper
@@ -953,6 +964,11 @@
                 <div><strong>拖入已批改的答题卷 PDF</strong></div>
                 <div class="cb-imp-hint">老师给的分、你写下的答案都从这里读。有它才会生成成绩诊断和补漏任务</div>
               </div>
+            </div>
+            <button class="cb-imp-paste-toggle" onclick="cbImpTogglePaste('sheet')">没有 PDF？粘贴答题卷文字</button>
+            <div class="cb-imp-paste" id="cb-imp-paste-sheet" style="display:none;">
+              <textarea id="cb-imp-text-sheet" rows="5" placeholder="把答题卷上的答案和老师给的分数粘进来，尽量保留题号（如：1.（3分）……）" oninput="window.cbImpState.pasteSheet=this.value">${esc(S.pasteSheet)}</textarea>
+              <button class="btn btn-sm btn-primary" onclick="cbImpApplyText('sheet')">用这段文字当答题卷</button>
             </div>
             ${S.sheetText ? `<div class="cb-imp-preview">${esc(S.sheetText.slice(0, 240))}…</div>` : ""}
           </div>
@@ -1052,6 +1068,35 @@
       setProgress("");
       toast("读取失败：" + e.message, "error");
     }
+  }
+
+  // v2.6：没有 PDF 时，直接粘贴试题卷/答题卷文字
+  function togglePaste(kind) {
+    const box = $("cb-imp-paste-" + kind);
+    if (box) box.style.display = box.style.display === "none" ? "block" : "none";
+  }
+
+  function applyText(kind) {
+    const ta = $("cb-imp-text-" + kind);
+    const text = ((ta && ta.value) || (kind === "paper" ? S.pastePaper : S.pasteSheet) || "").trim();
+    if (text.replace(/\s/g, "").length < 40) {
+      return toast("文字太少，至少贴 40 个字再分析", "error");
+    }
+    if (kind === "paper") {
+      S.paperText = text;
+      S.paperName = "粘贴的试题卷";
+      S.sections = splitSections(text);
+      S.parsed = [];
+      S.graded = 0;
+      S.examName = "粘贴的试题卷";
+      S.examDate = "";
+      toast(`试题卷已录入：${S.sections.length} 个大题，${text.length} 字`, "ok");
+    } else {
+      S.sheetText = text;
+      S.scoreMap = parseScoresFromText(text);
+      toast("答题卷已录入，已尝试读取题号与得分", "ok");
+    }
+    renderSteps();
   }
 
   // ---------------------------------------------------------------- 分析主流程
@@ -1717,6 +1762,8 @@
   window.cbImpReset = resetAll;
   window.cbImpDrop = dropRow;
   window.cbImpCommit = commit;
+  window.cbImpTogglePaste = togglePaste;
+  window.cbImpApplyText = applyText;
   window.cbImpOpenSettings = openSettings;
   window.cbImpCloseSettings = closeSettings;
   window.cbImpApplyPreset = applyPreset;

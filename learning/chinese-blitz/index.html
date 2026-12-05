@@ -62,6 +62,99 @@
     .cb-offline-tip button:hover { background: #fdf2f0; }
     @media print { .cb-offline-tip { display: none !important; } }
 
+    /* v2.6：试卷录入显眼入口 */
+    .btn-record-exam {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+      padding: 6px 14px !important;
+      line-height: 1.25;
+      color: #3d2600 !important;
+      background: linear-gradient(135deg, #ffd884 0%, #f5a623 100%) !important;
+      border: 1px solid #ffcf72 !important;
+      border-radius: 10px !important;
+      font-weight: 800 !important;
+      box-shadow: 0 2px 10px rgba(245, 166, 35, 0.45);
+      white-space: nowrap;
+    }
+    .btn-record-exam small { font-size: 10px; font-weight: 600; opacity: 0.82; }
+    .btn-record-exam:hover { filter: brightness(1.06); }
+
+    .nav-btn.nav-record {
+      background: linear-gradient(135deg, #a86b16, #d99b2e);
+      color: #fff;
+      font-weight: 700;
+      border: 1px solid rgba(255, 220, 150, 0.45);
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.28);
+    }
+    .nav-btn.nav-record .nav-badge { background: rgba(0, 0, 0, 0.28); }
+    .nav-btn.nav-record.active { background: linear-gradient(135deg, #c2801d, #f0b544); }
+
+    .today-import-cta {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      padding: 16px 18px;
+      background: linear-gradient(120deg, #fff8e8 0%, #fffdf7 70%);
+      border: 2px solid #eab95c;
+      border-left: 6px solid #d99a2b;
+      border-radius: 12px;
+      box-shadow: 0 2px 10px rgba(180, 130, 40, 0.12);
+    }
+    .today-import-icon { font-size: 34px; line-height: 1; }
+    .today-import-copy { flex: 1 1 340px; }
+    .today-import-copy h3 { margin: 0 0 4px; font-size: 16px; color: #6b4700; }
+    .today-import-copy p { margin: 0; font-size: 12.5px; line-height: 1.7; color: #7a6a4e; }
+    .today-import-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .cb-imp-lead {
+      margin-bottom: 14px;
+      padding: 10px 14px;
+      font-size: 12.5px;
+      line-height: 1.9;
+      color: #6b5836;
+      background: #fffaf0;
+      border: 1px dashed #e0c185;
+      border-radius: 8px;
+    }
+    .cb-imp-lead b { color: #8a5a00; }
+    .cb-imp-card .cb-imp-drop { min-height: 126px; border-width: 2px; }
+    .cb-imp-card .cb-imp-drop-inner strong { font-size: 14.5px; color: #3d4a7a; }
+    .cb-imp-paste-toggle {
+      margin-top: 8px;
+      padding: 2px 0;
+      background: none;
+      border: none;
+      color: #4c6ef5;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: underline;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .cb-imp-paste {
+      margin-top: 8px;
+      padding: 10px;
+      background: #fbfaf6;
+      border: 1px solid #e6dfcc;
+      border-radius: 8px;
+    }
+    .cb-imp-paste textarea {
+      width: 100%;
+      box-sizing: border-box;
+      margin-bottom: 8px;
+      padding: 8px 10px;
+      font-family: inherit;
+      font-size: 12.5px;
+      line-height: 1.7;
+      border: 1px solid #d9d0bb;
+      border-radius: 6px;
+      resize: vertical;
+    }
+
     /* v2：子导航 */
     .subnav {
       display: flex;
@@ -314,7 +407,7 @@
         <h1>高考语文“死磕通关”数字化作战系统</h1>
         <p id="header-student-info">备考者 · 某省重点中学 2026级高一 · 82 分 ➔ 目标 130+</p>
       </div>
-      <span class="cb-ver">v2.5.0</span>
+      <span class="cb-ver">v2.6.0</span>
     </div>
 
     <div class="header-pills">
@@ -328,7 +421,8 @@
 
     <div class="header-actions">
       <a href="../../learning.html" class="btn btn-sm btn-outline" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);text-decoration:none;white-space:nowrap;">⬅ 学习天地</a>
-      <button class="btn btn-sm btn-outline" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);" onclick="openExamModal()">➕ 录入新考试/ABC对账</button>
+      <button class="btn btn-sm btn-record-exam" onclick="switchTab('tab-import')" title="上传试题卷 + 答题卷，自动拆题并分析失分">📥 录入这套卷<small>试题卷 + 答题卷</small></button>
+      <button class="btn btn-sm btn-outline" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);" onclick="openExamModal()" title="没有卷子，只想手动填各模块分数">＋ 只填分数</button>
     </div>
   </header>
 
@@ -350,6 +444,11 @@
         <div class="nav-sub">三件事，15 分钟</div>
 
         <div class="nav-group-label" style="margin-top:12px;">练</div>
+        <button class="nav-btn nav-record" data-tab="tab-import" data-group="train" onclick="switchTab('tab-import', this)">
+          <span>📥 录入试卷</span>
+          <span class="nav-badge">2 份卷</span>
+        </button>
+        <div class="nav-sub">真题卷 → 拆题 → 分析</div>
         <button class="nav-btn" data-tab="tab-blitz" data-group="train" onclick="switchTab('tab-blitz', this)">
           <span>🎯 训练舱</span>
           <span class="nav-badge" id="nav-badge-questions">-- 题</span>
@@ -405,6 +504,18 @@
             <p>不用挑工作台。今天只有三件事，15 分钟做完就可以合上电脑。上一套卷没补完的漏，会单独列在下面。</p>
           </div>
           <span class="badge badge-jade" id="today-progress-badge">0 / 3</span>
+        </div>
+
+        <div class="today-import-cta no-print">
+          <div class="today-import-icon">📥</div>
+          <div class="today-import-copy">
+            <h3>刚考完？把这套卷录进来，让真错题指路</h3>
+            <p>上传<strong>试题卷 + 老师批改过的答题卷</strong>，系统自动拆题、对分、算 A/B/C 失分并排训练；没有 PDF 也可以直接粘贴文字。</p>
+          </div>
+          <div class="today-import-actions">
+            <button class="btn btn-primary" onclick="switchTab('tab-import')">📥 录入这套卷</button>
+            <button class="btn btn-outline" onclick="goRecordSingle()">✍️ 只记一道错题</button>
+          </div>
         </div>
 
         <div class="grid-3" style="margin-bottom:18px;">
@@ -698,7 +809,10 @@
             <h2>📥 录入一套卷</h2>
             <p>把<strong>试题卷</strong>和<strong>老师批改过的答题卷</strong>一起传进来。系统拆出题目和采分点，对着你的答案判漏在哪、属于哪类失分，然后自己算分、写病历本、排训练任务。</p>
           </div>
-          <button class="btn btn-sm btn-outline" onclick="cbImpOpenSettings()">⚙️ AI 设置</button>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn btn-sm btn-outline" onclick="goRecordSingle()">✍️ 只记一道错题</button>
+            <button class="btn btn-sm btn-outline" onclick="cbImpOpenSettings()">⚙️ AI 设置</button>
+          </div>
         </div>
         <div id="cb-imp-app"></div>
         <div class="cb-imp-toast" id="cb-imp-toast"></div>

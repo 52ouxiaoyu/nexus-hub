@@ -127,7 +127,11 @@ function switchTab(tabId) {
   const group = TAB_GROUP[tabId] || "today";
 
   document.querySelectorAll(".nav-btn").forEach((b) => {
-    b.classList.toggle("active", b.getAttribute("data-group") === group);
+    const exactTab = b.getAttribute("data-tab");
+    b.classList.toggle(
+      "active",
+      b.getAttribute("data-group") === group && (!exactTab || exactTab === tabId)
+    );
   });
 
   const trainNav = document.getElementById("subnav-train");
@@ -142,6 +146,15 @@ function switchTab(tabId) {
   if (tabId === "tab-today") renderToday();
   if (tabId === "tab-import" && typeof window.cbImpMount === "function") window.cbImpMount();
   window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// v2.6：从任意入口直接打开「手动记一道真错题」的抽屉
+function goRecordSingle() {
+  switchTab("tab-progress");
+  const drawer = document.getElementById("new-card-drawer");
+  if (drawer) drawer.style.display = "block";
+  const source = document.getElementById("nc-source");
+  if (source) source.focus();
 }
 
 // ---------------------------------------------------------------------------
