@@ -1459,6 +1459,14 @@
     const apiPath = url.slice(url.indexOf("/api/"));
     const qIndex = apiPath.indexOf("?");
     const path = qIndex >= 0 ? apiPath.slice(0, qIndex) : apiPath;
+
+    // v2.7：视觉识别是真正的云端接口（Cloudflare /api/vision），
+    // 不能落进下面的本地模拟路由，否则永远返回 404。
+    if (path === "/api/vision") {
+      if (nativeFetch) return nativeFetch(input, init);
+      return Promise.reject(new Error("扫描页识别需要在线打开"));
+    }
+
     const query = new URLSearchParams(qIndex >= 0 ? apiPath.slice(qIndex + 1) : "");
     const method = String((init && init.method) || "GET").toUpperCase();
 

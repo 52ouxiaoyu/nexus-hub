@@ -407,7 +407,7 @@
         <h1>高考语文“死磕通关”数字化作战系统</h1>
         <p id="header-student-info">备考者 · 某省重点中学 2026级高一 · 82 分 ➔ 目标 130+</p>
       </div>
-      <span class="cb-ver">v2.6.0</span>
+      <span class="cb-ver">v2.7.0</span>
     </div>
 
     <div class="header-pills">
@@ -510,7 +510,7 @@
           <div class="today-import-icon">📥</div>
           <div class="today-import-copy">
             <h3>刚考完？把这套卷录进来，让真错题指路</h3>
-            <p>上传<strong>试题卷 + 老师批改过的答题卷</strong>，系统自动拆题、对分、算 A/B/C 失分并排训练；没有 PDF 也可以直接粘贴文字。</p>
+            <p>上传<strong>试题卷 + 老师批改过的答题卷</strong>，系统自动拆题、对分、算 A/B/C 失分并排训练；<strong>扫描版 PDF 会自动识别</strong>，没有 PDF 也可以粘贴文字。</p>
           </div>
           <div class="today-import-actions">
             <button class="btn btn-primary" onclick="switchTab('tab-import')">📥 录入这套卷</button>
@@ -1276,6 +1276,14 @@
           站点已部署云端代理时不用填 Key；纯本地打开则读本机密钥文件。Key 只存在这台设备，不会上传。
         </p>
         <div id="cb-ai-status" class="cb-ai-status"></div>
+        <div style="margin-top:14px;padding-top:14px;border-top:1px dashed var(--border-color);">
+          <label class="form-label">扫描卷识别 Key（智谱 GLM-4.6V-Flash，官方免费）</label>
+          <input type="password" id="cb-vision-key" placeholder="在 bigmodel.cn 创建 API Key" autocomplete="off" />
+          <p class="cb-imp-hint" style="line-height:1.8;margin:8px 0 0;">
+            只用于把没有文字层的扫描页/照片转成文字。不填也能用：如果站点在 Cloudflare 配了
+            <code>BIGMODEL_API_KEY</code>，会自动走服务器 Key。免费模型输入/输出均不计费，但可能限并发。
+          </p>
+        </div>
       </div>
       <div class="cb-imp-modal-foot">
         <button class="btn btn-outline" onclick="cbImpTestConn()">测试连通</button>

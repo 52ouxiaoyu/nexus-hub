@@ -17,6 +17,8 @@
   const PDFJS_VER = "3.11.174";
   const PDFJS_BASE = "https://cdn.jsdelivr.net/npm/pdfjs-dist@" + PDFJS_VER + "/build/";
   const CFG_KEY = "chinese_blitz_ai_cfg";
+  const VISION_KEY = "chinese_blitz_vision_key";
+  const VISION_MODEL = "glm-4.6v-flash"; // 智谱官方：输入/输出/缓存全免费
   // 云端代理：Key 放在 Cloudflare 环境变量里，浏览器里完全看不到。
   const PROXY_PATH = "/api/ai";
 
@@ -81,6 +83,17 @@
   // 本机密钥文件（js/ai-key.local.js，已 gitignore）：open 就能用，不进公开仓库
   function localKey() {
     return String((typeof window !== "undefined" && window.CB_AI_KEY) || "").trim();
+  }
+
+  // 扫描页识别用的智谱 Key（单独存，避免和拆题模型的 Key 混在一起）
+  function visionKey() {
+    let saved = "";
+    try {
+      saved = localStorage.getItem(VISION_KEY) || "";
+    } catch (e) {}
+    return String(
+      saved || (typeof window !== "undefined" && window.CB_VISION_KEY) || ""
+    ).trim();
   }
 
   /* 懒加载本机密钥：不写进 index.html 的 <script>，
@@ -177,7 +190,58 @@
     return joined.replace(/[ \t]+/g, " ");
   }
 
-  async function extractPdf(file, onProgress) {
+  const OCR_PAPER_PROMPT =
+    "这是一张语文试卷的一页（扫描件或照片）。请把页面上所有题目文字完整转写成纯文本，保留大题号（一、二、三……）和小题号（1. 2. ……）。只输出转写内容，不要解释、不要总结、不要 Markdown。确实看不清的字用「□」代替。";
+  const OCR_SHEET_PROMPT =
+    "这是一张语文答题卷的一页（含手写答案和老师批注的得分）。请按题号转写：每题写成「题号. 学生答案：…… 得分：X分」。老师只写分数也要记下来。只输出转写内容，不要解释、不要 Markdown。看不清用「□」代替。";
+
+  // 把无文字层的 PDF 页渲染成 300 DPI 图片（pdf.js 已在页面里，不额外引依赖）
+  async function renderPageImage(page) {
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(300 / 72, 3600 / Math.max(base.width, base.height));
+    const vp = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    const url = canvas.toDataURL("image/png");
+    canvas.width = 0;
+    canvas.height = 0;
+    return url.slice(url.indexOf(",") + 1);
+  }
+
+  // 走 Cloudflare /api/vision，Key 留在服务器或本机设置里
+  async function ocrPage(b64, kind) {
+    if (!canUseProxy()) {
+      throw new Error("扫描页识别需要在线打开（http/https），本地 file:// 只能用文字版 PDF");
+    }
+    const res = await fetch("/api/vision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        prompt: kind === "sheet" ? OCR_SHEET_PROMPT : OCR_PAPER_PROMPT,
+        images: [b64],
+        model: VISION_MODEL,
+        key: visionKey(),
+      }),
+    });
+    let j = {};
+    try {
+      j = await res.json();
+    } catch (e) {}
+    if (!res.ok || !j.ok) {
+      throw new Error((j.error && j.error.message) || `视觉识别失败（${res.status}）`);
+    }
+    return String(j.text || "")
+      .replace(/^```(?:text|txt)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+  }
+
+  async function extractPdf(file, onProgress, kind) {
     const lib = await ensurePdfJs();
     const buf = await file.arrayBuffer();
     const doc = await lib.getDocument({ data: buf }).promise;
@@ -185,7 +249,15 @@
     for (let i = 1; i <= doc.numPages; i += 1) {
       const page = await doc.getPage(i);
       const content = await page.getTextContent();
-      pages.push(rebuildText(content.items));
+      let text = rebuildText(content.items);
+      // 抽不到文字 = 扫描件/图片页，改走免费视觉模型；文字版仍走原来的零成本路径
+      if (text.replace(/\s/g, "").length < 80) {
+        if (onProgress) onProgress(i, doc.numPages, "扫描页识别中");
+        const b64 = await renderPageImage(page);
+        text = await ocrPage(b64, kind);
+        if (onProgress) onProgress(i, doc.numPages, "识别完成");
+      }
+      pages.push(text);
       if (onProgress) onProgress(i, doc.numPages);
     }
     return pages.join("\n\n");
@@ -915,7 +987,7 @@
     app.innerHTML = `
       <div class="cb-imp-lead">
         <b>录入顺序：</b>① 传试题卷 → ② 传已批改答题卷 → ③ 点「拆题并批改这一套」 → ④ 校对后入库。
-        没有 PDF？点上传框下面的「粘贴文字」也能录；照片/扫描件请先 OCR 成带文字层的 PDF。
+        没有 PDF？点上传框下面的「粘贴文字」也能录；<b>扫描件/照片 PDF 会自动走免费视觉识别</b>，不用先 OCR。
       </div>
       <div class="cb-imp-grid">
         <div class="cb-imp-col">
@@ -928,7 +1000,7 @@
               <div class="cb-imp-drop-inner">
                 <div style="font-size:26px;">📄</div>
                 <div><strong>拖入或点击选择试题卷 PDF</strong></div>
-                <div class="cb-imp-hint">需要带文字层的电子版；扫描件请先做 OCR</div>
+                <div class="cb-imp-hint">文字版直接抽字；扫描件/照片会自动走免费视觉识别</div>
               </div>
             </div>
             <button class="cb-imp-paste-toggle" onclick="cbImpTogglePaste('paper')">没有 PDF？粘贴试题卷文字</button>
@@ -999,6 +1071,9 @@
                   ? "走云端代理"
                   : "<span style='color:#b45309;'>Key 未配置</span>"
               }
+              <br/>扫描页识别：GLM-4.6V-Flash（免费） · ${
+                visionKey() ? "本机 Key 已配置" : "走服务器 Key（需在云端配置）"
+              }
             </div>
           </div>
         </div>
@@ -1042,10 +1117,14 @@
     if (!/\.pdf$/i.test(file.name)) return toast("目前只支持 PDF", "error");
     try {
       setProgress(`正在读取 ${file.name}…`);
-      const text = await extractPdf(file, (i, n) => setProgress(`解析第 ${i}/${n} 页…`));
+      const text = await extractPdf(
+        file,
+        (i, n, msg) => setProgress(`解析第 ${i}/${n} 页${msg ? " · " + msg : "…"}`),
+        kind
+      );
       setProgress("");
       if (text.replace(/\s/g, "").length < 80) {
-        toast("这份 PDF 几乎抽不到文字，可能是扫描件（需要 OCR）", "error");
+        toast("这份 PDF 没读到题目内容，请检查扫描识别是否返回了文字", "error");
         return;
       }
       if (kind === "paper") {
@@ -1696,6 +1775,8 @@
     $("cb-ai-base").value = AI.base;
     $("cb-ai-model").value = AI.model;
     $("cb-ai-key").value = AI.key || localKey();
+    const vk = $("cb-vision-key");
+    if (vk) vk.value = visionKey();
     const st = $("cb-ai-status");
     if (st) {
       const viaProxy = AI.proxy !== false && canUseProxy();
@@ -1722,6 +1803,9 @@
       key: $("cb-ai-key").value.trim(),
     };
     saveCfg(AI);
+    try {
+      localStorage.setItem(VISION_KEY, ($("cb-vision-key") && $("cb-vision-key").value.trim()) || "");
+    } catch (e) {}
     closeSettings();
     renderSteps();
     toast("已保存", "ok");
