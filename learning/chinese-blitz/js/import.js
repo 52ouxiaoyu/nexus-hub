@@ -1072,7 +1072,7 @@
                   : "<span style='color:#b45309;'>Key 未配置</span>"
               }
               <br/>扫描页识别：GLM-4.6V-Flash（免费） · ${
-                visionKey() ? "本机 Key 已配置" : "走服务器 Key（需在云端配置）"
+                visionKey() ? "本机 Key 已配置" : "内置免费 Key 已就绪，无需填写"
               }
             </div>
           </div>

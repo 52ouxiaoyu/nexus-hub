@@ -407,7 +407,7 @@
         <h1>高考语文“死磕通关”数字化作战系统</h1>
         <p id="header-student-info">备考者 · 某省重点中学 2026级高一 · 82 分 ➔ 目标 130+</p>
       </div>
-      <span class="cb-ver">v2.7.0</span>
+      <span class="cb-ver">v2.7.1</span>
     </div>
 
     <div class="header-pills">
@@ -1278,10 +1278,11 @@
         <div id="cb-ai-status" class="cb-ai-status"></div>
         <div style="margin-top:14px;padding-top:14px;border-top:1px dashed var(--border-color);">
           <label class="form-label">扫描卷识别 Key（智谱 GLM-4.6V-Flash，官方免费）</label>
-          <input type="password" id="cb-vision-key" placeholder="在 bigmodel.cn 创建 API Key" autocomplete="off" />
+          <input type="password" id="cb-vision-key" placeholder="留空即用内置免费 Key" autocomplete="off" />
           <p class="cb-imp-hint" style="line-height:1.8;margin:8px 0 0;">
-            只用于把没有文字层的扫描页/照片转成文字。不填也能用：如果站点在 Cloudflare 配了
-            <code>BIGMODEL_API_KEY</code>，会自动走服务器 Key。免费模型输入/输出均不计费，但可能限并发。
+            只用于把没有文字层的扫描页/照片转成文字。<strong>留空即可直接用</strong>：服务端已内置免费 Key，
+            输/出均不计费，无需注册或填写任何东西。遇到「访问量过大」是免费模型排队，稍后再试即可；
+            也可填自己的 Key 走优先通道。
           </p>
         </div>
       </div>

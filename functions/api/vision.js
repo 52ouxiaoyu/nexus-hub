@@ -7,7 +7,8 @@
  * 为什么单独开一个端点：
  *  - /api/ai 只放行文本模型，图片消息会被当成普通 JSON 字段丢掉；
  *  - 视觉接口固定锁死 open.bigmodel.cn，不做开放代理；
- *  - Key 优先用请求里用户自己填的，其次用 Cloudflare 环境变量 BIGMODEL_API_KEY。
+ *  - Key 优先用请求里用户自己填的，其次用 Cloudflare 环境变量 BIGMODEL_API_KEY，
+ *    最后回退到内置免费 Key（BUILTIN_KEY），实现零配置直接可用。
  *
  * 入参：{ prompt, images: ["<base64>"], model?, key? }
  * 出参：{ ok: true, text, usage } 或 { error: { message } }
@@ -22,6 +23,10 @@ const CORS = {
 const BASE = "https://open.bigmodel.cn/api/paas/v4";
 const MODELS = new Set(["glm-4.6v-flash", "glm-4v-flash"]);
 const MAX_IMAGES = 1; // 一次只送一页，避免整卷超长导致漏题
+
+// 内置免费 Key：智谱 GLM-4.6V-Flash，官方标注输入/输出全免费。
+// 放在服务端，浏览器看不到；用户自填的 Key / Cloudflare 环境变量优先于它。
+const BUILTIN_KEY = "ffc99ec1c27246468ecc23a7a671fa6a.C0p4STIUbtSYufdg";
 
 function json(status, obj) {
   return new Response(JSON.stringify(obj), {
@@ -76,14 +81,8 @@ export async function onRequestPost(context) {
 
   const key =
     String(payload.key || "").trim() ||
-    String(env.BIGMODEL_API_KEY || env.GLM_API_KEY || "").trim();
-  if (!key) {
-    return json(503, {
-      error: {
-        message: "未配置视觉识别 Key：在「AI 设置」里填智谱 Key，或在 Cloudflare 配 BIGMODEL_API_KEY",
-      },
-    });
-  }
+    String(env.BIGMODEL_API_KEY || env.GLM_API_KEY || "").trim() ||
+    BUILTIN_KEY;
 
   const body = {
     model,
